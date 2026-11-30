@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.32.2
+
+Minecraft 1.8.9 (Legacy Fabric) only; the 26.x and 1.16.5 builds are unchanged. From a live profile of the
+Arctic Client on 1.8.9 (1% lows of ~65 FPS, sometimes 40 to 50, while turning at spawn and near fancy leaves).
+
+- `vboregions`: with "Use VBOs" on, the region batches work too. Before, Polarium's region drawing only existed
+  for display lists, so the Arctic launcher kept VBOs off whenever Polarium was installed. Now each 128 x 128 block
+  region and render layer keeps a few large vertex buffers; a section's vertices are a range in one of them,
+  written with `glBufferSubData` when the chunk builder hands them over (no display list compile, no
+  `glNewList`/`glEndList` on the render thread), and a region is drawn with one translate, one bind and pointer
+  setup per buffer, and one `glMultiDrawArrays` (vanilla VBO mode: a push, translate, matrix, bind, four pointer
+  calls, draw and pop per section and layer). Translucent keeps its back-to-front order. Needs OpenGL 1.5; off with
+  `-Dpolarium.vboregions=false` (then the game's own vertex buffers, as before). The game's 1.000001 per-section
+  scale is not applied on this path: inside a region the sections share exact coordinates, as with the region
+  display lists.
+- `asyncnear`: the game meshes and uploads every changed section within one section of the camera on the render
+  thread, dozens at once after a teleport or at spawn (the `ChunkBuilder.upload(BuiltChunk)` / `glEndList` samples
+  in the profile). Sections that were never built now go to the chunk builder threads like all others; rebuilds of
+  built sections (a block you broke or placed) still happen at once, but only about 1 ms of them per frame, the
+  rest on the builder threads. Off with `-Dpolarium.asyncnear=false`.
+- Terrain walk while turning: what the walk reads about a section (position, which faces it can be seen through)
+  is kept per storage slot in flat arrays and only read again when the section moves or is rebuilt. Same sections,
+  same order (`-Dpolarium.terrain.verify=true`: 4,500 walks, no mismatch). Bench (seed 20261026, turning at
+  0 110 0, render distance 11, ~400 visible sections, llvmpipe on the shared build box, 3,000 frames, 2 runs each):
+  walk 0.39 to 0.43 ms down to 0.19 to 0.20 ms per frame, terrain setup 0.51 to 0.53 down to 0.30 to 0.31 ms.
+  With Mesa's no-op driver (no rasterizer threads competing for the caches) the walk is 0.07 to 0.11 ms either way.
+- The bench's terrain-setup timing now covers Polarium's own walk (it stopped counting when Polarium cancels the
+  game's method).
+
 ## 0.32.1
 
 - Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.

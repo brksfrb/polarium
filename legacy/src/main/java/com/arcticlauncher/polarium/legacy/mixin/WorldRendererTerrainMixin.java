@@ -6,6 +6,7 @@ import com.arcticlauncher.polarium.legacy.OpenFacesCache;
 import com.arcticlauncher.polarium.legacy.Phases;
 import com.arcticlauncher.polarium.legacy.RegionBatches;
 import com.arcticlauncher.polarium.legacy.TerrainWalk;
+import com.arcticlauncher.polarium.legacy.VboRegions;
 import com.google.common.collect.Sets;
 import java.lang.reflect.Constructor;
 import java.util.Iterator;
@@ -20,7 +21,9 @@ import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.render.chunk.ChunkBuilder;
 import net.minecraft.client.render.world.AbstractChunkRenderManager;
 import net.minecraft.client.render.world.ListedChunkRenderManager;
+import net.minecraft.client.render.world.VboChunkRenderManager;
 import net.minecraft.client.world.BuiltChunk;
+import net.minecraft.client.world.ChunkAssemblyHelper;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.client.render.DiffuseLighting;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -119,6 +122,12 @@ abstract class WorldRendererTerrainMixin {
 	@Unique
 	private final EntitySections polarium$entitySections = new EntitySections();
 
+	/** The driver check for region vertex buffers happens on the render thread before any section is made. */
+	@Inject(method = "reload()V", at = @At("HEAD"))
+	private void polarium$decideBuffers(CallbackInfo ci) {
+		VboRegions.decide();
+	}
+
 	@Shadow
 	public abstract void reload();
 
@@ -163,6 +172,10 @@ abstract class WorldRendererTerrainMixin {
 			return;
 		}
 		ci.cancel();
+		if (Phases.ON) {
+			// the bench's own RETURN hook never runs once this cancels
+			Phases.begin(Phases.TERRAIN_SETUP);
+		}
 		if (client.options.viewDistance != renderDistance) {
 			reload();
 		}
@@ -224,11 +237,16 @@ abstract class WorldRendererTerrainMixin {
 		Set<BuiltChunk> pending = chunksToRebuild;
 		chunksToRebuild = Sets.newLinkedHashSet();
 		TerrainWalk walk = polarium$walk;
+		int nearBuilt = 0;
+		long nearStart = 0L;
 		for (int n = 0; n < walk.visibleCount; n++) {
 			BuiltChunk chunk = walk.visible[n];
 			if (chunk.method_10173() || pending.contains(chunk)) {
 				needsTerrainUpdate = true;
-				if (isInChunk(blockPos2, chunk)) {
+				if (isInChunk(blockPos2, chunk) && polarium$buildNow(chunk, nearBuilt, nearStart)) {
+					if (nearBuilt++ == 0) {
+						nearStart = System.nanoTime();
+					}
 					client.profiler.push("build near");
 					chunkBuilder.upload(chunk);
 					chunk.method_10162(false);
@@ -241,6 +259,26 @@ abstract class WorldRendererTerrainMixin {
 
 		chunksToRebuild.addAll(pending);
 		client.profiler.pop();
+		if (Phases.ON) {
+			Phases.end(Phases.TERRAIN_SETUP);
+		}
+	}
+
+	/**
+	 * The game builds every changed section within a section of the camera right here on the render thread (mesh
+	 * and upload), dozens at once after a teleport or at spawn. Here: sections never built yet go to the chunk
+	 * builder threads like the rest, and rebuilds (a block you broke or placed) still happen now, but only for
+	 * about a millisecond per frame; the rest of them go to the builder threads.
+	 */
+	@Unique
+	private static boolean polarium$buildNow(BuiltChunk chunk, int builtThisFrame, long since) {
+		if (!Flags.ASYNC_NEAR) {
+			return true;
+		}
+		if (chunk.method_10170() == ChunkAssemblyHelper.UNSUPPORTED) {
+			return false;
+		}
+		return builtThisFrame == 0 || System.nanoTime() - since < 1_000_000L;
 	}
 
 	/** Any block, light or chunk-data change the game tells the renderer about: the camera section's open faces may differ. */
@@ -273,7 +311,8 @@ abstract class WorldRendererTerrainMixin {
 	 */
 	@Inject(method = "renderLayer(Lnet/minecraft/client/render/RenderLayer;DILnet/minecraft/entity/Entity;)I", at = @At("HEAD"), cancellable = true)
 	private void polarium$renderLayer(RenderLayer layer, double tickDelta, int anaglyph, Entity entity, CallbackInfoReturnable<Integer> cir) {
-		if (!Flags.REGIONS || !polarium$ownList || !(chunkRenderManager instanceof ListedChunkRenderManager)) {
+		boolean buffers = chunkRenderManager instanceof VboChunkRenderManager && VboRegions.active();
+		if (!Flags.REGIONS || !polarium$ownList || !(chunkRenderManager instanceof ListedChunkRenderManager || buffers)) {
 			return;
 		}
 		if (Phases.ON) {
@@ -303,8 +342,14 @@ abstract class WorldRendererTerrainMixin {
 		client.gameRenderer.enableLightmap();
 		AbstractManagerAccess access = (AbstractManagerAccess) chunkRenderManager;
 		if (access.polarium$ready()) {
+			if (buffers) {
+				VboRegions.enableArrays();
+			}
 			found = polarium$layerBatches.renderVisible(walk.visible, total, layer, access.polarium$viewX(), access.polarium$viewY(), access.polarium$viewZ());
 			GlStateManager.clearColor();
+			if (buffers) {
+				VboRegions.disableArrays();
+			}
 		}
 		client.gameRenderer.disableLightmap();
 		if (Phases.ON) {
