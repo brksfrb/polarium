@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 /** Primed TNT doesn't go through every nearby entity looking for something to bump into when there is nothing of the kind (see {@link CollidableEntities}). */
 @Mixin(Entity.class)
 abstract class EntityCollideMixin {
-	@WrapOperation(method = "collide",
+	@WrapOperation(method = "collide", require = 0,
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getEntityCollisions(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"))
 	private List<VoxelShape> polarium$noneToBumpInto(Level level, Entity entity, AABB box, Operation<List<VoxelShape>> search) {
 		return CollidableEntities.skips(level, entity) ? List.of() : search.call(level, entity, box);
