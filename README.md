@@ -36,8 +36,12 @@ far away, no skipped frames for distant players.
 
 ## Numbers
 
-In 1000-bot fights, Polarium gives 200–300+ FPS where most PCs get around 20,
-with the picture unchanged.
+Players walking about with their own skins, armor, held items and name tags, all in view, on an i9-12900KF and RTX 3080 Ti, Minecraft 26.2, with Sodium, Lithium, EntityCulling, ImmediatelyFast and FerriteCore.
+
+| Players in view | Without Polarium | With Polarium |
+| --- | --- | --- |
+| 5,000 | 3 FPS | 71-85 FPS |
+| 1,000 | 22-27 FPS | 280-315 FPS |
 
 ## Versions
 
