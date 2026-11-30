@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.1
+
+- Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.
+
 ## 0.32.0
 
 - Minecraft 26.2 and 26.3: Polarium's instanced versions of the game's entity,
