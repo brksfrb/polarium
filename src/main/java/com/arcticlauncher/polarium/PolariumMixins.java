@@ -2,6 +2,7 @@ package com.arcticlauncher.polarium;
 
 import java.util.List;
 import java.util.Set;
+import net.fabricmc.loader.api.FabricLoader;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -32,7 +33,24 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 			// Only for the crowd bench's players (they have no player list entry to get a skin from).
 			return "players".equals(System.getProperty("polarium.bench.kind"));
 		}
+		if (mixinClassName.endsWith(".EntityCollideMixin") && skipsEntityCollide(isModLoaded("moonrise"))) {
+			// Moonrise replaces Entity.collide; Mixin can't prepare our wrap on the merged method (crash at startup).
+			return false;
+		}
 		return !OFF;
+	}
+
+	/** EntityCollideMixin is dropped when Moonrise is present (its wrapped call no longer exists there). */
+	static boolean skipsEntityCollide(boolean moonriseLoaded) {
+		return moonriseLoaded;
+	}
+
+	private static boolean isModLoaded(String id) {
+		try {
+			return FabricLoader.getInstance().isModLoaded(id);
+		} catch (Throwable t) {
+			return false;
+		}
 	}
 
 	@Override
