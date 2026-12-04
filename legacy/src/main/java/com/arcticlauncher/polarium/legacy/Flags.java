@@ -8,6 +8,12 @@ public final class Flags {
 	/** Chunk sections drawn region by region (a few large calls instead of four per section). */
 	public static final boolean REGIONS = on("regions");
 
+	/** With "Use VBOs" on: region batches drawn from shared vertex buffers with glMultiDrawArrays (see {@link VboRegions}). */
+	public static final boolean VBO_REGIONS = on("vboregions");
+
+	/** Only rebuilds of already built sections next to the camera are done on the render thread, and only about a millisecond of them per frame. */
+	public static final boolean ASYNC_NEAR = on("asyncnear");
+
 	/** Fancy clouds kept in a display list instead of rebuilt every frame. */
 	public static final boolean CLOUDS = on("clouds");
 
@@ -37,7 +43,8 @@ public final class Flags {
 	}
 
 	public static String describe() {
-		return "terrain=" + TERRAIN + " regions=" + REGIONS + " clouds=" + CLOUDS + " entities=" + ENTITIES + " openfaces=" + OPEN_FACES
+		return "terrain=" + TERRAIN + " regions=" + REGIONS + " vboregions=" + VBO_REGIONS
+				+ " asyncnear=" + ASYNC_NEAR + " clouds=" + CLOUDS + " entities=" + ENTITIES + " openfaces=" + OPEN_FACES
 				+ " look=" + LOOK + " packurls=" + PACK_URLS + " heldkeys=" + HELD_KEYS;
 	}
 }
