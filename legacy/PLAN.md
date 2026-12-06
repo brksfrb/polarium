@@ -100,3 +100,29 @@ current jar in this scene, on top of item 1. A 10 times gain is not reachable wi
 
 ## Order of work
 1 (verify only), 2, 3, 4, 5, 6. After each: build in CI, one off/on pair, a verify run where there is one.
+
+## World join (0.33.0, measured 2026-12-06)
+
+Where the time goes on the way into a world (9950X3D, Java 8u202, render distance 12, no-op GPU):
+
+- New singleplayer world, 5.3 s to 90 % of the terrain: 2.8 s until the server is ready (generating 625 spawn chunks:
+  decoration 44 %, terrain 34 %), 0.3 s login, 0.7 s until the first chunks (one server tick lighting the new chunks),
+  then 1.5 s sending them at ten a tick.
+- Existing world, 3.2 s: 0.6 s server start (625 chunks read), 0.3 s login, 2.3 s sending.
+- Server, 2.4 s: the server sends its 441 chunks in 1.9 s; the client is 0.1 s behind.
+- At low frame rates (software renderer, 14 to 30 FPS) the same chunks took 15 to 30 s to be drawn: the per-frame
+  upload limit, not the builders.
+
+Built: chunkbudget, chunksend, joingc, serverwait, builders, listids (CHANGELOG 0.33.0).
+
+Tried and dropped: holding a section back until the chunks around it arrive (so it is built once, not once per
+neighbour). 1,028 sections were held in a server join, and the time to 90 % terrain did not move in any setup
+(no-op GPU, software renderer, 3 or 6 builder threads), so the code went.
+
+Left alone, and why:
+- Spawn area generation (smaller radius, later, or on more threads): what a seed generates depends on the order
+  chunks are decorated in, and the spawn area is the one place the game's order is always the same. Farms in the
+  spawn chunks also rely on all 625 staying loaded.
+- The lighting tick after joining a new world: the game's own work, moved nowhere.
+- The 80 to 100 ms frame when the first chunks arrive (the sections around the camera built on the client
+  thread): the open pull request "near rebuilds off the render thread" covers it.
