@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.33.0 (1.8.9 only)
+
+- Minecraft 1.8.9 (Legacy Fabric): getting into a world and seeing its terrain is
+  faster. Nothing about the world, the picture once loaded or what a server sees
+  changes; each item has an off switch. Measured on a Ryzen 9 9950X3D with Java
+  8u202, render distance 12, joining 15 s after the title screen, medians of 2 to 3
+  runs, old paths off against all on in the same jar. "Terrain drawn" is the time
+  from the click until 90 % of the sections that end up visible are on screen.
+
+  | | in game | terrain drawn |
+  |---|---|---|
+  | Existing singleplayer world, CPU only (no-op GPU, about 2,000 FPS) | 0.91 to 0.59 s | 3.19 to 1.66 s |
+  | New singleplayer world, CPU only | 3.10 to 2.63 s | 5.30 to 4.63 s |
+  | Vanilla server (view distance 10), CPU only | 0.50 to 0.31 s | 2.44 to 2.31 s |
+  | Existing singleplayer world, software renderer (14 to 20 FPS) | 0.94 to 0.67 s | 18.5 to 6.6 s |
+  | Vanilla server, software renderer (20 to 55 FPS) | 0.57 to 0.34 s | 27.3 to 5.0 s |
+
+  Frame rate after loading is unchanged (fixed bench scene: 3,227 FPS average off,
+  3,247 on). A new world is still mostly the game generating its 625 spawn chunks
+  on one thread (2.4 of the 2.6 s), which is left exactly as it is: generating
+  fewer, later or in another order changes the world a seed gives.
+  - `chunkbudget`: finished sections reach the screen at low frame rates. The game
+    gives chunk uploads a quarter of a frame, counted from the start of the frame,
+    so the tick, the sky and the terrain walk use it up first; what is left is one
+    layer uploaded and one section queued for building per frame. Uploads now get a
+    quarter of the frame time the game is really running at, counted from when
+    uploading starts and never less than the game's own limit, and queueing
+    sections for the builder threads is no longer timed (their queue of 100 bounds
+    it). This is most of the 18 to 6.6 s above (alone it gives 7.5 s); at hundreds of FPS the game's own
+    limit is the larger one and nothing changes. Off with
+    `-Dpolarium.chunkbudget=false`.
+  - `chunksend`: in singleplayer the world's owner is sent up to 30 chunks a tick
+    instead of 10 (the game's own send step run three times, still ten chunks to a
+    packet). Render distance 12 arrived in 2.3 s and now takes 0.8 s. LAN guests
+    and real servers are untouched. Off with `-Dpolarium.chunksend=false`;
+    `-Dpolarium.chunksend.rounds=N` sets the extra runs per tick (default 2).
+  - `joingc`: no full garbage collection on the way into a world (the game asks
+    for three going into singleplayer, two into a server from the menu and one or two on
+    every move between a network's servers; 0.3 s together here on a 512 MB heap,
+    more on a fuller one). Leaving a world for the menus still collects. Takes
+    precedence over the Arctic Client's own, narrower version of this. Off with
+    `-Dpolarium.joingc=false`.
+  - `serverwait`: the "Loading world" screen ends when the singleplayer server is
+    ready instead of at the next 200 ms check. Off with `-Dpolarium.serverwait=false`.
+  - `builders`: 3 chunk builder threads on 8 logical processors and 4 from 10 up,
+    instead of always 2 (one more 10.5 MB buffer set per thread). About 0.5 to 0.9 s of
+    the software renderer numbers; next to nothing where uploads or the server
+    are the limit. Off with `-Dpolarium.builders=false`;
+    `-Dpolarium.builders.threads=N` picks the count (2 to 4).
+  - `listids`: sections take their display list ids from blocks of 4,096 instead
+    of one glGenLists call each (10,000 calls in one frame at render distance 12).
+    The frame that sets a world up went from about 100 ms to 75 ms on Mesa. Off
+    with `-Dpolarium.listids=false`.
+
 ## 0.32.1
 
 - Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.

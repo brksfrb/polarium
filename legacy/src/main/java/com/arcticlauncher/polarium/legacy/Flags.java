@@ -26,6 +26,24 @@ public final class Flags {
 	/** Keys held while a screen closes count as pressed again. */
 	public static final boolean HELD_KEYS = on("heldkeys");
 
+	/** Joining a world does not stop for full garbage collections (the game asks for up to three). */
+	public static final boolean JOIN_GC = on("joingc");
+
+	/** Opening a singleplayer world continues the moment its server is ready (the game checks every 200 ms). */
+	public static final boolean SERVER_WAIT = on("serverwait");
+
+	/** More chunk builder threads than the game's two, by processor count. */
+	public static final boolean BUILDERS = on("builders");
+
+	/** In singleplayer the world's owner is sent chunks faster than ten a tick. */
+	public static final boolean CHUNK_SEND = on("chunksend");
+
+	/** Sections take their display list ids from a reserved block instead of one glGenLists call each. */
+	public static final boolean LIST_IDS = on("listids");
+
+	/** Chunk uploads get a quarter of the real frame time, and queueing sections is not timed. */
+	public static final boolean CHUNK_BUDGET = on("chunkbudget");
+
 	/** Check every terrain walk against the game's own (slow; for tests). */
 	public static final boolean TERRAIN_VERIFY = "true".equalsIgnoreCase(System.getProperty("polarium.terrain.verify"));
 
@@ -38,6 +56,7 @@ public final class Flags {
 
 	public static String describe() {
 		return "terrain=" + TERRAIN + " regions=" + REGIONS + " clouds=" + CLOUDS + " entities=" + ENTITIES + " openfaces=" + OPEN_FACES
-				+ " look=" + LOOK + " packurls=" + PACK_URLS + " heldkeys=" + HELD_KEYS;
+				+ " look=" + LOOK + " packurls=" + PACK_URLS + " heldkeys=" + HELD_KEYS
+				+ " joingc=" + JOIN_GC + " serverwait=" + SERVER_WAIT + " builders=" + BUILDERS + " chunksend=" + CHUNK_SEND + " listids=" + LIST_IDS + " chunkbudget=" + CHUNK_BUDGET;
 	}
 }

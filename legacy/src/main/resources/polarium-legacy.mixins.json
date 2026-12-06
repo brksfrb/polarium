@@ -19,7 +19,12 @@
 		"WorldRendererCloudsMixin",
 		"ClientPlayerLookMixin",
 		"ServerPackUrlMixin",
-		"HeldKeysMixin"
+		"HeldKeysMixin",
+		"JoinMixin",
+		"ChunkBuilderThreadsMixin",
+		"ChunkSendMixin",
+		"SectionListIdsMixin",
+		"ChunkBudgetMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
