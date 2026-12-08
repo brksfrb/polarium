@@ -17,6 +17,7 @@ public final class Flags {
 	/** The camera section's open faces kept until a block changes. */
 	public static final boolean OPEN_FACES = on("openfaces");
 
+	//#if MC < 1.12
 	/** The player's crosshair target follows the camera between ticks (1.8.9's mouse delay). */
 	public static final boolean LOOK = on("look");
 
@@ -25,6 +26,7 @@ public final class Flags {
 
 	/** Keys held while a screen closes count as pressed again. */
 	public static final boolean HELD_KEYS = on("heldkeys");
+	//#endif
 
 	/** Check every terrain walk against the game's own (slow; for tests). */
 	public static final boolean TERRAIN_VERIFY = "true".equalsIgnoreCase(System.getProperty("polarium.terrain.verify"));
@@ -38,6 +40,10 @@ public final class Flags {
 
 	public static String describe() {
 		return "terrain=" + TERRAIN + " regions=" + REGIONS + " clouds=" + CLOUDS + " entities=" + ENTITIES + " openfaces=" + OPEN_FACES
+				//#if MC >= 1.12
+				;
+				//#else
 				+ " look=" + LOOK + " packurls=" + PACK_URLS + " heldkeys=" + HELD_KEYS;
+				//#endif
 	}
 }

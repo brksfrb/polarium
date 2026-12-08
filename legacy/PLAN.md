@@ -100,3 +100,15 @@ current jar in this scene, on top of item 1. A 10 times gain is not reachable wi
 
 ## Order of work
 1 (verify only), 2, 3, 4, 5, 6. After each: build in CI, one off/on pair, a verify run where there is one.
+
+## 1.12.2
+Items 1 to 6 are built for 1.12.2 too (same switches); the three 1.8.9 bug fixes are not (Minecraft fixed them itself).
+What differs there, all in `//#if MC >= 1.12` blocks:
+- Terrain setup: the game's own code around the walk changed (profiler sections, the entity render distance set with
+  the walk, queued rebuilds no longer dropped, "rebuild now" decided by distance to the eye and the section's own flag);
+  the walk and its self-check are the same. Leaving a world empties the visible list there, so the walk's copy is emptied too.
+- Regions: the section position is a mutable field (`position`); nothing else moved. VBOs are on by default on 1.12.2
+  and item 2 is display lists only, so it does nothing until VBOs are switched off in Video Settings.
+- Clouds: the game hands the camera position to the cloud method; the geometry code is the same as 1.8.9's.
+- Open faces: block changes reach the renderer through `method_1378` (light changes are queued and arrive there too).
+- Entities: the hooked loop is the same; glowing outlines and multi-pass entities are collected inside it and are untouched.

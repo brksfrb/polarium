@@ -52,15 +52,24 @@ abstract class WorldRendererCloudsMixin {
 	@Unique
 	private boolean polarium$cloudsFailed;
 
+	//#if MC >= 1.12
+	@Inject(method = "method_13851", at = @At("HEAD"), cancellable = true)
+	private void polarium$fancyClouds(float tickDelta, int anaglyphFilter, double cameraX, double cameraY, double cameraZ, CallbackInfo ci) {
+	//#else
 	@Inject(method = "renderFancyClouds", at = @At("HEAD"), cancellable = true)
 	private void polarium$fancyClouds(float tickDelta, int anaglyphFilter, CallbackInfo ci) {
+	//#endif
 		if (!Flags.CLOUDS || polarium$cloudsFailed) {
 			return;
 		}
 		// the matrix is the caller's again whichever way this goes
 		GlStateManager.pushMatrix();
 		try {
+			//#if MC >= 1.12
+			polarium$drawClouds(tickDelta, anaglyphFilter, cameraX, cameraY, cameraZ);
+			//#else
 			polarium$drawClouds(tickDelta, anaglyphFilter);
+			//#endif
 			ci.cancel();
 		} catch (Throwable t) {
 			polarium$cloudsFailed = true;
@@ -73,12 +82,21 @@ abstract class WorldRendererCloudsMixin {
 	}
 
 	@Unique
+	//#if MC >= 1.12
+	private void polarium$drawClouds(float tickDelta, int anaglyphFilter, double cameraX, double cameraY, double cameraZ) {
+		GlStateManager.disableCull();
+		float f = (float) cameraY;
+		double d = ticks + tickDelta;
+		double e = (cameraX + d * 0.03F) / 12.0;
+		double i = cameraZ / 12.0 + 0.33F;
+	//#else
 	private void polarium$drawClouds(float tickDelta, int anaglyphFilter) {
 		GlStateManager.disableCull();
 		float f = (float) (client.getCameraEntity().prevTickY + (client.getCameraEntity().y - client.getCameraEntity().prevTickY) * tickDelta);
 		double d = ticks + tickDelta;
 		double e = (client.getCameraEntity().prevX + (client.getCameraEntity().x - client.getCameraEntity().prevX) * tickDelta + d * 0.03F) / 12.0;
 		double i = (client.getCameraEntity().prevZ + (client.getCameraEntity().z - client.getCameraEntity().prevZ) * tickDelta) / 12.0 + 0.33F;
+	//#endif
 		float j = world.dimension.getCloudHeight() - f + 0.33F;
 		int k = MathHelper.floor(e / 2048.0);
 		int l = MathHelper.floor(i / 2048.0);

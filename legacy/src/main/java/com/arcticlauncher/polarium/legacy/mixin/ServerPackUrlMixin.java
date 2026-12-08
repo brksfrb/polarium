@@ -1,4 +1,5 @@
 package com.arcticlauncher.polarium.legacy.mixin;
+//#if MC < 1.12
 
 import com.arcticlauncher.polarium.legacy.Flags;
 import com.arcticlauncher.polarium.legacy.ServerPackUrls;
@@ -34,3 +35,4 @@ abstract class ServerPackUrlMixin {
 		}
 	}
 }
+//#endif

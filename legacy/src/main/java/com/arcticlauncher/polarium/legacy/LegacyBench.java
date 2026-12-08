@@ -51,7 +51,11 @@ public final class LegacyBench {
 		long now = System.nanoTime();
 		if (phase == 0) {
 			if (client.world == null && client.currentScreen instanceof TitleScreen && ++frame > 120) {
+				//#if MC >= 1.12
+				LevelInfo info = new LevelInfo(SEED, net.minecraft.world.GameMode.CREATIVE, false, false, LevelGeneratorType.DEFAULT);
+				//#else
 				LevelInfo info = new LevelInfo(SEED, LevelInfo.GameMode.CREATIVE, false, false, LevelGeneratorType.DEFAULT);
+				//#endif
 				client.startIntegratedServer("polarium-bench", "polarium-bench", info.enableCommands());
 				phase = 1;
 				frame = 0;
@@ -112,12 +116,20 @@ public final class LegacyBench {
 			}
 			if (HAND && !SHOT.isEmpty() && frame >= WARMUP_FRAMES - 4 && frame < WARMUP_FRAMES) {
 				// consecutive frames of a frozen view: the hand must come out the same each time
+				//#if MC >= 1.12
+				net.minecraft.client.util.ScreenshotUtils.method_12154(client.runDirectory, SHOT + "-" + (frame - (WARMUP_FRAMES - 4)) + ".png", client.width, client.height, client.getFramebuffer());
+				//#else
 				net.minecraft.client.util.ScreenshotUtils.saveScreenshot(client.runDirectory, SHOT + "-" + (frame - (WARMUP_FRAMES - 4)) + ".png", client.width, client.height, client.getFramebuffer());
+				//#endif
 			}
 			if (frame >= WARMUP_FRAMES) {
 				phase = 3;
 				if (!SHOT.isEmpty()) {
+					//#if MC >= 1.12
+					net.minecraft.client.util.ScreenshotUtils.method_12154(client.runDirectory, SHOT + ".png", client.width, client.height, client.getFramebuffer());
+					//#else
 					net.minecraft.client.util.ScreenshotUtils.saveScreenshot(client.runDirectory, SHOT + ".png", client.width, client.height, client.getFramebuffer());
+					//#endif
 				}
 				times = new long[MEASURED_FRAMES];
 				Phases.startCounting();
