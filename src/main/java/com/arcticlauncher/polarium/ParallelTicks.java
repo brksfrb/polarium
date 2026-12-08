@@ -32,9 +32,12 @@ public final class ParallelTicks {
 
 	private static boolean collecting;
 	private static volatile boolean running;
+	private static int batches;
 	private static final List<Entity> COLLECTED = new ArrayList<>();
 	/** The deferred work of the job running on this thread (null: not in a parallel tick). */
 	private static final ThreadLocal<List<Runnable>> DEFERRED = new ThreadLocal<>();
+	/** The entity this thread is ticking in a parallel tick (null: none). */
+	private static final ThreadLocal<Entity> TICKING = new ThreadLocal<>();
 
 	private ParallelTicks() {}
 
@@ -49,8 +52,20 @@ public final class ParallelTicks {
 		if (!collecting || running || !playerLike(entity) || !entity.getPassengers().isEmpty()) {
 			return false;
 		}
+		//#if MC < 1.21.2
+		// Before 1.21.2 the sound of drinking takes its pitch from the level's random numbers, which
+		// only one thread may use: a player using an item is ticked the game's way.
+		if (entity instanceof net.minecraft.world.entity.LivingEntity && ((net.minecraft.world.entity.LivingEntity) entity).isUsingItem()) {
+			return false;
+		}
+		//#endif
 		COLLECTED.add(entity);
 		return true;
+	}
+
+	/** How many times a tick's players went to the helper threads (for the benches). */
+	public static int batches() {
+		return batches;
 	}
 
 	/** Whether players are ticking in parallel right now. */
@@ -65,7 +80,12 @@ public final class ParallelTicks {
 	 */
 	private static boolean playerLike(Entity entity) {
 		Class<?> type = entity.getClass();
+		//#if MC >= 1.21.11
 		return type == RemotePlayer.class || type == net.minecraft.client.entity.ClientMannequin.class || primedTnt(entity);
+		//#else
+		// No mannequins before 1.21.9.
+		return type == RemotePlayer.class || primedTnt(entity);
+		//#endif
 	}
 
 	/**
@@ -76,6 +96,16 @@ public final class ParallelTicks {
 	private static boolean primedTnt(Entity entity) {
 		return entity.getClass() == net.minecraft.world.entity.item.PrimedTnt.class
 				&& ((net.minecraft.world.entity.item.PrimedTnt) entity).getFuse() > 1;
+	}
+
+	/**
+	 * Whether {@code entity} (of the client's level) is being asked about by a thread that isn't ticking it,
+	 * while players tick in parallel: a player looking for someone to push asks every player near it
+	 * whether it can be pushed. What an entity fills in the first time it's asked (the block it stands
+	 * in) is its own thread's to fill in: see EntityInBlockStateMixin.
+	 */
+	public static boolean foreign(Entity entity) {
+		return running && TICKING.get() != entity && entity.level().isClientSide();
 	}
 
 	/** Whether work reaching outside the entity being ticked must wait (see {@link #defer}). */
@@ -131,7 +161,9 @@ public final class ParallelTicks {
 				try {
 					for (int i = from; i < to; i++) {
 						try {
-							tickOne(level, COLLECTED.get(i));
+							Entity entity = COLLECTED.get(i);
+							TICKING.set(entity);
+							tickOne(level, entity);
 						} catch (Throwable e) {
 							synchronized (failure) {
 								if (failure[0] == null) {
@@ -141,10 +173,12 @@ public final class ParallelTicks {
 						}
 					}
 				} finally {
+					TICKING.remove();
 					DEFERRED.remove();
 				}
 			});
 		}
+		batches++;
 		running = true;
 		try {
 			Workers.runAll(jobs);

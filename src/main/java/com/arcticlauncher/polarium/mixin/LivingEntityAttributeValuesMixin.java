@@ -1,3 +1,4 @@
+//#if MC >= 1.20.5
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.AttributeValues;
@@ -77,3 +78,4 @@ abstract class LivingEntityAttributeValuesMixin implements AttributeValues.Holde
 		return value;
 	}
 }
+//#endif

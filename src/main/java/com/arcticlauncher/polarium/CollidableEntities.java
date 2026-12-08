@@ -15,15 +15,22 @@ import net.minecraft.world.level.Level;
 public final class CollidableEntities {
 	//#if MC >= 26.1
 	private static final String CAN_BE_COLLIDED_WITH = "canBeCollidedWith";
-	//#else
+	//#elif MC >= 1.21.11
 	// Obfuscated: the name the game runs with.
 	private static final String CAN_BE_COLLIDED_WITH = Intermediary.method("net.minecraft.class_1297", "method_30948", "(Lnet/minecraft/class_1297;)Z");
+	//#else
+	// Obfuscated, and it takes no argument yet (checked on 1.20.1, 1.20.4, 1.21.1 and 1.21.4).
+	private static final String CAN_BE_COLLIDED_WITH = Intermediary.method("net.minecraft.class_1297", "method_30948", "()Z");
 	//#endif
 	private static final ClassValue<Boolean> OVERRIDES = new ClassValue<>() {
 		@Override
 		protected Boolean computeValue(Class<?> type) {
 			try {
+				//#if MC >= 1.21.11
 				return type.getMethod(CAN_BE_COLLIDED_WITH, Entity.class).getDeclaringClass() != Entity.class;
+				//#else
+				return type.getMethod(CAN_BE_COLLIDED_WITH).getDeclaringClass() != Entity.class;
+				//#endif
 			} catch (ReflectiveOperationException | LinkageError e) {
 				// Can't tell: assume it may.
 				return true;

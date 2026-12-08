@@ -45,6 +45,8 @@
 		"AvatarRenderStateCrowdMixin",
 		"ClientLevelParallelTicksMixin",
 		"EntitySectionMoveMixin",
+		"EntityInBlockStateMixin",
+		"LevelProfilerMixin",
 		"AttributeRefreshMixin",
 		"SectionLookupMixin",
 		"GameRendererExtractMixin",
