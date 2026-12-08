@@ -1,3 +1,4 @@
+//#if MC >= 1.20.5
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.hello.HelloPayload;
@@ -18,3 +19,4 @@ abstract class HelloCodecMixin {
 		}
 	}
 }
+//#endif

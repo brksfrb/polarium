@@ -50,9 +50,19 @@ Players walking about with their own skins, armor, held items and name tags, all
 | 26.3 | 0.16.9+ | everything but GPU name tags (name tags are drawn the game's way) |
 | 26.2 | 0.16.9+ | everything |
 | 26.1.2 | 0.16.9+ | the CPU side (parallel ticks and render states, kept states); the GPU path is being ported |
-| 1.21.11, 1.16.5 | 0.16.9+ | ZIP resource packs and datapacks |
-| 1.12.2 | Legacy Fabric | ZIP resource packs |
+| 1.21.11 | 0.16.9+ | the CPU side (parallel ticks and render states, kept states, kept name tags, scoreboard sidebar and GUI text) |
+| 1.21.4, 1.21.1 | 0.16.9+ | the tick side: other players and primed TNT ticked on several threads, the attribute shortcuts, the primed TNT collision skip |
+| 1.20.4, 1.20.1 | 0.16.9+ | the tick side without the attribute shortcuts |
+| 1.16.5 | 0.16.9+ | ZIP resource packs and datapacks |
+| 1.12.2 | Legacy Fabric | ZIP resource packs and the legacy renderer optimizations (region batches only with VBOs off) |
 | 1.8.9 | Legacy Fabric | ZIP resource packs, legacy renderer optimizations, and fixes for the mouse delay, the resource pack path exploit and keys held while a screen closes |
+
+What an older version leaves out, its Minecraft has no place for: before
+1.21.9 a renderer reads each entity into one reused state and draws it at
+once (before 1.21.2 there are no render states), so there is nothing to make
+on other threads or to keep between frames; the GPU path is made of 26.2's
+rendering API; 1.16.5's client keeps entities in per-chunk lists that their
+own ticks edit, so its players are ticked the game's way.
 
 ZIP resource packs are indexed on all builds. On Minecraft versions with datapacks,
 the same optimization works for datapack ZIPs on integrated and dedicated servers.
@@ -95,6 +105,7 @@ time goes.
 ```
 ./gradlew build                                  # Minecraft 26.2
 ./gradlew build -Pminecraft_version=26.1.2
+./gradlew build -Pminecraft_version=1.21.4       # also 1.21.11, 1.21.1, 1.20.4, 1.20.1, 1.16.5
 ./gradlew -p legacy build -Pminecraft_version=1.8.9
 ```
 

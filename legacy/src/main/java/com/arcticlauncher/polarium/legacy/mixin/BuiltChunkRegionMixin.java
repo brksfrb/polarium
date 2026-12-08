@@ -20,8 +20,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(BuiltChunk.class)
 abstract class BuiltChunkRegionMixin {
+	//#if MC >= 1.12
+	@Shadow
+	@Final
+	private BlockPos.Mutable position;
+	//#else
 	@Shadow
 	private BlockPos pos;
+	//#endif
 	@Shadow
 	@Final
 	private FloatBuffer field_11080;
@@ -42,6 +48,9 @@ abstract class BuiltChunkRegionMixin {
 		if (!Regions.active()) {
 			return;
 		}
+		//#if MC >= 1.12
+		BlockPos pos = position;
+		//#endif
 		float centreX = pos.getX() - Regions.origin(pos.getX()) + 8.0F;
 		float centreY = pos.getY() + 8.0F;
 		float centreZ = pos.getZ() - Regions.origin(pos.getZ()) + 8.0F;

@@ -1,3 +1,4 @@
+//#if MC >= 1.20.5
 package com.arcticlauncher.polarium.mixin;
 
 import net.minecraft.world.entity.LivingEntity;
@@ -22,3 +23,4 @@ abstract class AttributeRefreshMixin {
 		}
 	}
 }
+//#endif

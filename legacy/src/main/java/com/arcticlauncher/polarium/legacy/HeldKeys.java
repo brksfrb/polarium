@@ -1,4 +1,5 @@
 package com.arcticlauncher.polarium.legacy;
+//#if MC < 1.12
 
 import java.util.Locale;
 import net.minecraft.client.option.KeyBinding;
@@ -25,3 +26,4 @@ public final class HeldKeys {
 		}
 	}
 }
+//#endif

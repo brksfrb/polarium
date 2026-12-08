@@ -125,8 +125,10 @@ abstract class WorldRendererTerrainMixin {
 	@Shadow
 	protected abstract Set<Direction> getOpenChunkFaces(BlockPos pos);
 
+	//#if MC < 1.12
 	@Shadow
 	protected abstract boolean isInChunk(BlockPos pos, BuiltChunk chunk);
+	//#endif
 
 	@Shadow
 	protected abstract void captureFrustum(double x, double y, double z);
@@ -205,6 +207,9 @@ abstract class WorldRendererTerrainMixin {
 		lastCameraPitch = entity.pitch;
 		lastCameraYaw = entity.yaw;
 		boolean captured = capturedFrustum != null;
+		//#if MC >= 1.12
+		client.profiler.swap("update");
+		//#endif
 		if (chunks != polarium$recordsOf || !polarium$ownList) {
 			polarium$recordsOf = chunks;
 			polarium$records = new Object[chunks.chunks.length];
@@ -215,12 +220,20 @@ abstract class WorldRendererTerrainMixin {
 			polarium$walk(entity, tickDelta, cameraView, frame, spectator, blockPos, blockPos2, builtChunk);
 		}
 
+		//#if MC >= 1.12
+		client.profiler.swap("captureFrustum");
+		//#endif
 		if (field_10813) {
 			captureFrustum(g, h, i);
 			field_10813 = false;
 		}
 
+		//#if MC >= 1.12
+		// 1.12 no longer drops the queued rebuilds here
+		client.profiler.swap("rebuildNear");
+		//#else
 		chunkBuilder.clear();
+		//#endif
 		Set<BuiltChunk> pending = chunksToRebuild;
 		chunksToRebuild = Sets.newLinkedHashSet();
 		TerrainWalk walk = polarium$walk;
@@ -228,6 +241,17 @@ abstract class WorldRendererTerrainMixin {
 			BuiltChunk chunk = walk.visible[n];
 			if (chunk.method_10173() || pending.contains(chunk)) {
 				needsTerrainUpdate = true;
+				//#if MC >= 1.12
+				boolean near = chunk.getPos().add(8, 8, 8).getSquaredDistance(blockPos) < 768.0;
+				if (!chunk.method_12431() && !near) {
+					chunksToRebuild.add(chunk);
+				} else {
+					client.profiler.push("build near");
+					chunkBuilder.upload(chunk);
+					chunk.method_12430();
+					client.profiler.pop();
+				}
+				//#else
 				if (isInChunk(blockPos2, chunk)) {
 					client.profiler.push("build near");
 					chunkBuilder.upload(chunk);
@@ -236,6 +260,7 @@ abstract class WorldRendererTerrainMixin {
 				} else {
 					chunksToRebuild.add(chunk);
 				}
+				//#endif
 			}
 		}
 
@@ -244,10 +269,26 @@ abstract class WorldRendererTerrainMixin {
 	}
 
 	/** Any block, light or chunk-data change the game tells the renderer about: the camera section's open faces may differ. */
+	//#if MC >= 1.12
+	@Inject(method = "method_1378", at = @At("HEAD"))
+	private void polarium$blocksChanged(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, boolean now, CallbackInfo ci) {
+	//#else
 	@Inject(method = "updateBlock", at = @At("HEAD"))
 	private void polarium$blocksChanged(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, CallbackInfo ci) {
+	//#endif
 		polarium$openFaces.blocksChanged();
 	}
+
+	//#if MC >= 1.12
+	/** Leaving a world: 1.12 empties its visible list and drops the section storage; the walk's copy of the list goes too. */
+	@Inject(method = "setWorld", at = @At("HEAD"))
+	private void polarium$worldGone(ClientWorld newWorld, CallbackInfo ci) {
+		if (newWorld == null) {
+			polarium$walk.visibleCount = 0;
+			polarium$ownList = false;
+		}
+	}
+	//#endif
 
 	@Unique
 	private Set<Direction> polarium$openFaces(BlockPos blockPos) {
@@ -348,6 +389,10 @@ abstract class WorldRendererTerrainMixin {
 	private void polarium$walk(Entity entity, double tickDelta, CameraView cameraView, int frame, boolean spectator, BlockPos blockPos,
 			BlockPos blockPos2, BuiltChunk builtChunk) {
 		TerrainWalk walk = polarium$walk;
+		//#if MC >= 1.12
+		// the game sets this where it makes the new visible list
+		Entity.setRenderDistanceMultiplier(MathHelper.clamp(client.options.viewDistance / 8.0, 1.0, 2.5));
+		//#endif
 		walk.begin(chunks, cameraView, frame, client.chunkCullingEnabled, blockPos2, renderDistance);
 		if (builtChunk != null) {
 			boolean enclosed = false;
@@ -371,7 +416,11 @@ abstract class WorldRendererTerrainMixin {
 			if (enclosed && !spectator) {
 				walk.addVisible(builtChunk);
 			} else {
+				//#if MC >= 1.12
+				if (spectator && world.getBlockState(blockPos).isFullBoundsCubeForCulling()) {
+				//#else
 				if (spectator && world.getBlockState(blockPos).getBlock().hasTransparency()) {
+				//#endif
 					walk.setCull(false);
 				}
 
@@ -384,7 +433,11 @@ abstract class WorldRendererTerrainMixin {
 					int x = (k << 4) + 8;
 					int z = (l << 4) + 8;
 					BuiltChunk seed = polarium$chunkAt(new BlockPos(x, j, z));
+					//#if MC >= 1.12
+					if (seed != null && walk.inFrustum(seed.field_13615)) {
+					//#else
 					if (seed != null && walk.inFrustum(seed.field_11071)) {
+					//#endif
 						walk.seed(seed, walk.slotAt(x, j, z));
 					}
 				}
@@ -394,7 +447,13 @@ abstract class WorldRendererTerrainMixin {
 		if (Phases.ON) {
 			Phases.begin(Phases.WALK);
 		}
+		//#if MC >= 1.12
+		client.profiler.push("iteration");
+		//#endif
 		walk.run();
+		//#if MC >= 1.12
+		client.profiler.pop();
+		//#endif
 		if (Phases.ON) {
 			Phases.end(Phases.WALK);
 		}

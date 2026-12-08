@@ -3,12 +3,10 @@ plugins {
 	id 'legacy-looming' version "${loom_version}"
 }
 
-// Polarium for Legacy Fabric's Minecraft versions (1.8.9 first). Pick one with
+// Polarium for Legacy Fabric's Minecraft versions (1.8.9 first, 1.12.2). Pick one with
 // -Pminecraft_version=1.8.9; code that differs between versions sits in
 // //#if MC >= 1.12 … //#else … //#endif blocks.
 def mc = project.minecraft_version
-// The legacy renderer targets 1.8.9. Also build the ZIP optimization for 1.12.2.
-def packOnly = mc == '1.12.2'
 
 def parseVersion = { String v -> v.tokenize('.').collect { it as int } }
 
@@ -111,9 +109,6 @@ base {
 sourceSets {
 	main {
 		java.srcDirs = [preprocessedJava, '../shared/src/main/java']
-		if (packOnly) {
-			java.include('**/IndexedPackZip.java', '**/ZipResourcePackMixin.java')
-		}
 	}
 }
 
@@ -136,21 +131,30 @@ processResources {
 			version: project.version,
 			minecraft_range: minecraftRange,
 	]
-	inputs.properties props + [packOnly: packOnly]
+	inputs.properties props
 	filesMatching(['fabric.mod.json', 'polarium-legacy.mixins.json']) {
 		expand props
 	}
-	if (packOnly) {
-		doLast {
-			def slurper = new groovy.json.JsonSlurper()
-			def config = new File(destinationDir, 'polarium-legacy.mixins.json')
-			def mixins = slurper.parse(config)
-			mixins.client = ['ZipResourcePackMixin']
-			config.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mixins)), 'UTF-8')
+	// Mixins whose source is compiled out for this version (//#if) aren't listed: the list follows the
+	// preprocessed sources, so it's made again whenever they change.
+	dependsOn 'preprocessJava'
+	inputs.dir(preprocessedJava)
+	doLast {
+		def slurper = new groovy.json.JsonSlurper()
+		def config = new File(destinationDir, 'polarium-legacy.mixins.json')
+		def json = slurper.parse(config)
+		def mixinDir = new File(preprocessedJava.get().asFile, 'com/arcticlauncher/polarium/legacy/mixin')
+		json.client = json.client.findAll { name ->
+			def source = new File(mixinDir, "${name}.java")
+			source.exists() && java.util.regex.Pattern.compile('(class|interface)[ ]+' + name + '[ <{]').matcher(source.getText('UTF-8')).find()
+		}
+		logger.lifecycle("Polarium legacy mixins for ${mc}: ${json.client.size()}")
+		config.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json)), 'UTF-8')
+		if (compareVersions(mc, '1.12') >= 0) {
+			// the three vanilla bug fixes are 1.8.9 only (Minecraft fixed them itself by 1.12.2)
 			def manifest = new File(destinationDir, 'fabric.mod.json')
 			def mod = slurper.parse(manifest)
-			mod.remove('entrypoints')
-			mod.description = 'Faster resource pack ZIP loading.'
+			mod.description = 'Performance for old Minecraft: cheaper terrain and entity rendering, no quality loss.'
 			manifest.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mod)), 'UTF-8')
 		}
 	}

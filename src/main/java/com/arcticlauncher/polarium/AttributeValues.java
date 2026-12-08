@@ -1,3 +1,4 @@
+//#if MC >= 1.20.5
 package com.arcticlauncher.polarium;
 
 import net.minecraft.world.entity.LivingEntity;
@@ -50,3 +51,4 @@ public final class AttributeValues {
 		return attributes == null ? -1L : ((Versioned) attributes).polarium$version();
 	}
 }
+//#endif

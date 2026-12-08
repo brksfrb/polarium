@@ -1,4 +1,5 @@
 package com.arcticlauncher.polarium.legacy.mixin;
+//#if MC < 1.12
 
 import com.arcticlauncher.polarium.legacy.Flags;
 import com.arcticlauncher.polarium.legacy.HeldKeys;
@@ -24,3 +25,4 @@ abstract class HeldKeysMixin {
 		}
 	}
 }
+//#endif

@@ -225,7 +225,11 @@ public final class TerrainWalk {
 				stamps[slot] = frame;
 				// the slot may hold a section from the far edge of the storage, so the test uses that section's own box
 				BuiltChunk next = chunks[slot];
+				//#if MC >= 1.12
+				if (inFrustum(next.field_13615)) {
+				//#else
 				if (inFrustum(next.field_11071)) {
+				//#endif
 					queue[tail] = next;
 					cameFrom[tail] = d;
 					facing[tail] = mask | 1 << d;
@@ -294,7 +298,11 @@ public final class TerrainWalk {
 						&& (!cull || from == null || helperOf(seen, chunk).isVisibleThrough(from.getOpposite(), d))
 						&& next != null
 						&& next.method_10156(referenceMark)
+						//#if MC >= 1.12
+						&& view.isBoxInFrustum(next.field_13615)) {
+						//#else
 						&& view.isBoxInFrustum(next.field_11071)) {
+						//#endif
 					Set<Direction> set = EnumSet.noneOf(Direction.class);
 					set.addAll(travelled);
 					set.add(d);
@@ -325,7 +333,11 @@ public final class TerrainWalk {
 	}
 
 	private static BuiltChunk referenceNeighbour(BuiltChunkStorage storage, BlockPos camera, int renderDistance, BuiltChunk chunk, Direction d) {
+		//#if MC >= 1.12
+		BlockPos pos = chunk.method_12428(d);
+		//#else
 		BlockPos pos = chunk.method_10161(d);
+		//#endif
 		if (Math.abs(camera.getX() - pos.getX()) > renderDistance * 16) {
 			return null;
 		} else if (pos.getY() < 0 || pos.getY() >= 256) {

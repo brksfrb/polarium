@@ -67,14 +67,22 @@ abstract class PhasesWorldRendererMixin {
 		}
 	}
 
+	//#if MC >= 1.12
+	@Inject(method = "method_13849(FIDDD)V", at = @At("HEAD"))
+	//#else
 	@Inject(method = "renderClouds(FI)V", at = @At("HEAD"))
+	//#endif
 	private void polarium$cloudsStart(CallbackInfo ci) {
 		if (Phases.ON) {
 			Phases.begin(Phases.CLOUDS);
 		}
 	}
 
+	//#if MC >= 1.12
+	@Inject(method = "method_13849(FIDDD)V", at = @At("RETURN"))
+	//#else
 	@Inject(method = "renderClouds(FI)V", at = @At("RETURN"))
+	//#endif
 	private void polarium$cloudsEnd(CallbackInfo ci) {
 		if (Phases.ON) {
 			Phases.end(Phases.CLOUDS);

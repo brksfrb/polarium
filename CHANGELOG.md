@@ -1,5 +1,88 @@
 # Changelog
 
+## Unreleased
+
+Polarium on the most-played older versions. What each one gets is what its
+Minecraft can take without changing what is drawn; the README's Versions table
+has the summary.
+
+- Minecraft 1.21.11 (Mojang's names, Fabric Loader 0.16.9+, no Fabric API): the
+  CPU side, as on 26.1.2 and 26.2. Other players' ticks and entity render
+  states on the helper threads, kept states made in full once a tick and
+  brought up to each frame, kept name tag texts, scoreboard sidebar lines and
+  GUI text, the item model lock, the primed TNT collision skip, and maps in
+  item frames not building the item under them. Not on 1.21.11: the GPU path
+  (staged uploads, bind groups, submit nodes and prepared render types are
+  26.2's), shared item frame models, the name tag distance attributes (1.21.11
+  has none) and `-Dpolarium.checkTags`. The game is obfuscated before 26.1, so
+  the compatibility checks and the lookups by name map Minecraft's names
+  (intermediary) at run time.
+- Minecraft 1.21.4 and 1.21.1: the tick side. Other players and primed TNT are
+  ticked on the helper threads (their particles, sounds, level events and
+  moves between entity sections held back and done in order on the render
+  thread), nothing is walked when no attribute changed, an entity's scale is
+  kept until its attributes change, primed TNT skips the search for entities
+  to bump into when the level has none (left to Moonrise when it is
+  installed), `polarium:hello`, and ZIP resource packs and datapacks are
+  indexed. Off switches as on 26.x (`-Dpolarium.parallelTicks=false`,
+  `-Dpolarium.zipIndex=false`, `-Dpolarium.off=true`).
+- Minecraft 1.20.4 and 1.20.1: the same tick side without the two attribute
+  shortcuts (scale is not an attribute before 1.20.5, and the game does not
+  clear its set of changed attributes there) and without `polarium:hello`
+  (custom payloads are not typed before 1.20.5).
+- On 1.21.1, 1.20.4 and 1.20.1 two things differ from later versions and are
+  handled: every entity's tick notes its steps in the level's one profiler
+  (helper threads get the profiler that notes nothing), and the sound of
+  drinking takes its pitch from the level's random numbers (a player using an
+  item is ticked the game's way).
+- Not on 1.21.10 and older, with the reason:
+  - Parallel render states, kept states and everything built on them (kept
+    name tags, item model lock, maps in item frames): from 1.21.2 to 1.21.8
+    each renderer reads an entity into one reused state object and draws it
+    at once, entity by entity, so there are no per-entity states to make on
+    other threads or to keep between frames; before 1.21.2 there are no
+    render states at all.
+  - The GPU path: it is made of 26.2's rendering API.
+  - Scoreboard sidebar and GUI text caches: they hook the GUI render states
+    of 1.21.6 and later.
+- Not on 1.16.5 (it keeps ZIP pack and datapack indexing only): its client
+  keeps entities in per-chunk lists that every entity's own tick edits when it
+  crosses a chunk border, and the level's tick loop is a different one; ticking
+  players in parallel there would be a rewrite, not a port.
+- Fixed, every version with parallel ticks (26.x too): a player looking for
+  someone to push asks the players near it whether they can be pushed, which
+  asks each for the block it stands in, a value the entity fills in the first
+  time it is asked and clears when it moves on. Asked from another helper
+  thread, that could hand out the empty slot (a NullPointerException in
+  `onClimbable`, after which parallel ticks stayed off for the session) or put
+  back the block the player had just left. Other threads now look the block
+  up without keeping it.
+- `-Dpolarium.bench=ticks` on the tick-side versions: 2,000 client-side
+  players walking across entity sections (some sprinting, some swinging) and
+  200 primed TNT, 600 ticks, then one number made from every position, turn
+  and animation, which must be the same with `-Dpolarium.parallelTicks=false`
+  as without. On 1.21.4, 1.21.1, 1.20.4
+  and 1.20.1 a run with parallel ticks off and two with them on ended in the
+  same state each (601 parallel batches, no failure), and the level's entity
+  tick went from 12-15 ms to 6-7 ms (8 threads, a shared machine without a
+  GPU: a check that it works, not a benchmark). 1.21.11 was run with the
+  crowd bench (400 client-side players) without errors. The race fix was not
+  run on 26.x here (built, mixcheck and unit tests only).
+- Minecraft 1.12.2 (Legacy Fabric): the legacy renderer optimizations of the
+  1.8.9 build, each with its switch: `terrain` (the visible-section walk on
+  flat arrays), `clouds` (fancy clouds from a cached list), `entities`
+  (entities found from the entity list), `openfaces` (the camera section's
+  flood fill kept until a block changes) and `regions` (one `glCallLists` per
+  region and layer). `regions` is for display lists only, and 1.12.2 has VBOs
+  on by default, so it does nothing until VBOs are turned off. The 1.8.9 bug
+  fixes (`look`, `packurls`, `heldkeys`) stay 1.8.9 only: Minecraft fixed them
+  itself by 1.12.2. Checked headless (llvmpipe): all 14 mixins apply, the
+  terrain walk's self-check (`-Dpolarium.terrain.verify=true`) found 0
+  mismatches in three runs of over 1,500 walks each, and a frozen view with
+  every switch on differs from every switch off no more than two runs with
+  them off differ from each other (water, clouds and animals move). No speed
+  numbers for 1.12.2 yet: the test machine has no GPU.
+
 ## 0.32.1
 
 - Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.

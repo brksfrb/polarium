@@ -1,3 +1,4 @@
+//#if MC >= 1.20.5
 package com.arcticlauncher.polarium.hello;
 
 import java.nio.charset.StandardCharsets;
@@ -93,3 +94,4 @@ public record HelloPayload(CustomPacketPayload.Type<HelloPayload> type, byte[] d
 		return new HelloPayload(new CustomPacketPayload.Type<>(HELLO), json.toString().getBytes(StandardCharsets.UTF_8));
 	}
 }
+//#endif

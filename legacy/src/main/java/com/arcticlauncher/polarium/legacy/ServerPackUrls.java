@@ -1,4 +1,5 @@
 package com.arcticlauncher.polarium.legacy;
+//#if MC < 1.12
 
 import java.io.File;
 import java.io.IOException;
@@ -50,3 +51,4 @@ public final class ServerPackUrls {
 		}
 	}
 }
+//#endif
