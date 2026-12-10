@@ -1,6 +1,6 @@
 # Polarium for 1.8.9: optimisation plan
 
-Status: items 1 to 6 are built and measured (see CHANGELOG). Nothing further worth doing without a profile of a real world.
+Status: items 1 to 6 are built and measured (see CHANGELOG); 9 to 11 came from a profile of a real world (0.32.2).
 
 Rule for every item: the picture stays pixel-identical (or differs by float rounding far below one
 colour step), and each one has an off switch (`-Dpolarium.<name>=false`) so one jar gives before/after.
@@ -77,10 +77,33 @@ pass over the walk's visible array (`RegionBatches.renderVisible`); the manager'
 `GlStateManager` already skips repeated state; the remaining repeated calls are the matrix pushes removed by item 2.
 Nothing separate to do.
 
-### 9. VBO mode (not planned)
-With VBOs on, the same region idea would be a region VBO plus `glMultiDrawArrays`. Display lists live in video
-memory on NVIDIA and AMD already, so moving to VBOs only pays when item 2 is not enough. Not worth the risk before
-item 2 is measured.
+### 9. VBO mode (built, 0.32.2)
+With "Use VBOs" on, the region idea is region vertex buffers plus `glMultiDrawArrays` (`VboRegions`): each region
+and layer owns a few large buffers ("pages"); a section's layer is a range in one page, written with
+`glBufferSubData` when the chunk builder hands it over (`ChunkBuilder.upload` on the render thread), so the
+render thread only copies bytes into video memory (no `glNewList`/`glEndList` compile). Drawing a region is one
+translate, then per page one bind, the four pointer calls and one `glMultiDrawArrays` of the sections' ranges, in
+the same order as the display list path (translucent: back to front runs). The sections' own per-layer vertex
+buffers stay empty. Off with `-Dpolarium.vboregions=false` (then the game's own per-section vertex buffers).
+Needs OpenGL 1.5 + 1.4 (checked once on the render thread at the first `WorldRenderer.reload`). Difference: the
+game's 1.000001 per-section scale (hides cracks between sections) is not applied; inside a region the sections
+share exact coordinates (as with the region display lists), so only region edges could show a rare crack.
+
+### 10. Turning (built, 0.32.2)
+Turning runs the walk every frame. What it reads about a section (position; which faces it can be seen through)
+only changes when the section moves or is rebuilt, so it is kept per storage slot in flat arrays: the see-through
+answers once per build result (one row of six per entry face, when first needed), the position once per move, and
+the frustum test runs on the kept corner instead of the section's box object. Same sections, same order, same
+answers (`-Dpolarium.terrain.verify=true` still compares every walk with the game's).
+Tried and dropped: keeping one walk without the frustum test while the camera stays in a section and filtering it
+per frame. It is cheaper per frame but, to be safe, must keep every section reachable through views outside the
+frustum (the game's walk even steps across the storage's wrap-around edge); in the bench scene that drew ~45 % more
+sections (604 instead of ~410), which costs more on the GPU than it saves on the CPU.
+
+### 11. Building near the camera on the render thread (built, 0.32.2)
+The game meshes and uploads every changed section within one section of the camera on the render thread, dozens at
+once after a teleport. Now sections that were never built go to the chunk builder threads; rebuilds (a block you
+broke or placed) still happen at once, but only about 1 ms of them per frame. `-Dpolarium.asyncnear=false`.
 
 ## What moves to the GPU
 Chunk geometry stays resident in video memory (display lists), and item 2 turns its submission into a few large

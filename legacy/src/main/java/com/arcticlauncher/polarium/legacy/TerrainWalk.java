@@ -29,6 +29,13 @@ import net.minecraft.util.math.Direction;
  * that is furthest along a plane's normal has the largest value of the plane equation (the equation is
  * computed the same way, and float rounding keeps the order), so a box is outside a plane exactly when
  * that one corner is.
+ *
+ * <p>Turning the camera runs the walk every frame. What it reads about a section (its position, and through which
+ * faces it can be seen through) only changes when the section moves or is rebuilt, so it is kept per storage slot
+ * in flat arrays and read from there: a section's see-through answers are worked out once per build result (one
+ * row per face it is entered from, when first needed), its position once per move. The walk visits the same
+ * sections in the same order with the same answers (-Dpolarium.terrain.verify=true still compares every walk with
+ * the game's own).
  */
 public final class TerrainWalk {
 	private static final Direction[] DIRS = Direction.values();
@@ -51,6 +58,8 @@ public final class TerrainWalk {
 	public int visibleCount;
 
 	private BuiltChunk[] queue = new BuiltChunk[0];
+	/** The storage slot of each queue entry. */
+	private int[] queueSlot = new int[0];
 	private int[] cameFrom = new int[0];
 	private int[] facing = new int[0];
 	/** What each visited section's visibility data was when the walk read it (a rebuild can swap it any time). */
@@ -68,6 +77,15 @@ public final class TerrainWalk {
 	private BuiltChunk[] chunks;
 	/** The frame each storage slot was last reached in (the game keeps this in every section; here it stays in one array). */
 	private int[] stamps = new int[0];
+	/** Per slot: the build result the see-through bits below were read from, which rows (entry faces) are read, and the bits (row * 6 + exit face). */
+	private ChunkAssemblyHelper[] slotHelper = new ChunkAssemblyHelper[0];
+	private int[] slotRows = new int[0];
+	private long[] slotSeen = new long[0];
+	/** Per slot: the position object the corner below was read from, and the corner. */
+	private BlockPos[] slotPos = new BlockPos[0];
+	private int[] slotX = new int[0];
+	private int[] slotY = new int[0];
+	private int[] slotZ = new int[0];
 	private int sizeX;
 	private int sizeY;
 	private int sizeZ;
@@ -85,6 +103,13 @@ public final class TerrainWalk {
 		if (this.chunks != storage.chunks || stamps.length != storage.chunks.length) {
 			stamps = new int[storage.chunks.length];
 			java.util.Arrays.fill(stamps, -1);
+			slotHelper = new ChunkAssemblyHelper[storage.chunks.length];
+			slotRows = new int[storage.chunks.length];
+			slotSeen = new long[storage.chunks.length];
+			slotPos = new BlockPos[storage.chunks.length];
+			slotX = new int[storage.chunks.length];
+			slotY = new int[storage.chunks.length];
+			slotZ = new int[storage.chunks.length];
 		}
 		this.chunks = storage.chunks;
 		this.sizeX = access.polarium$sizeX();
@@ -92,6 +117,7 @@ public final class TerrainWalk {
 		this.sizeZ = access.polarium$sizeZ();
 		if (queue.length < chunks.length) {
 			queue = new BuiltChunk[chunks.length];
+			queueSlot = new int[chunks.length];
 			cameFrom = new int[chunks.length];
 			facing = new int[chunks.length];
 			visible = new BuiltChunk[chunks.length];
@@ -163,6 +189,7 @@ public final class TerrainWalk {
 		}
 		seeds[tail] = chunk;
 		queue[tail] = chunk;
+		queueSlot[tail] = slot;
 		cameFrom[tail] = -1;
 		facing[tail] = 0;
 		tail++;
@@ -196,16 +223,19 @@ public final class TerrainWalk {
 		seedCount = tail;
 		while (head < tail) {
 			BuiltChunk chunk = queue[head];
+			int at = queueSlot[head];
 			int from = cameFrom[head];
 			int mask = facing[head];
 			head++;
 			ChunkAssemblyHelper helper = chunk.method_10170();
 			helpers[visibleCount] = helper;
 			visible[visibleCount++] = chunk;
-			BlockPos pos = chunk.getPos();
-			int px = pos.getX();
-			int py = pos.getY();
-			int pz = pos.getZ();
+			position(at, chunk);
+			int px = slotX[at];
+			int py = slotY[at];
+			int pz = slotZ[at];
+			// the see-through answers out of this section for the face it was entered through
+			long seen = cull && from >= 0 ? row(at, helper, OPPOSITE[from]) : -1L;
 			for (int d = 0; d < 6; d++) {
 				int opposite = OPPOSITE[d];
 				if (cull && (mask >> opposite & 1) != 0) {
@@ -219,20 +249,83 @@ public final class TerrainWalk {
 				if (slot < 0 || stamps[slot] == frame) {
 					continue;
 				}
-				if (cull && from >= 0 && !helper.isVisibleThrough(DIRS[OPPOSITE[from]], DIRS[d])) {
+				if ((seen >> d & 1) == 0) {
 					continue;
 				}
 				stamps[slot] = frame;
 				// the slot may hold a section from the far edge of the storage, so the test uses that section's own box
 				BuiltChunk next = chunks[slot];
-				if (inFrustum(next.field_11071)) {
+				if (inFrustumAt(slot, next)) {
 					queue[tail] = next;
+					queueSlot[tail] = slot;
 					cameFrom[tail] = d;
 					facing[tail] = mask | 1 << d;
 					tail++;
 				}
 			}
 		}
+	}
+
+	/**
+	 * Bits 0 to 5: whether the section in this slot can be seen through from face {@code entry} to each face, as its
+	 * build result says (read once per build result and entry face).
+	 */
+	private long row(int slot, ChunkAssemblyHelper helper, int entry) {
+		if (slotHelper[slot] != helper) {
+			slotHelper[slot] = helper;
+			slotRows[slot] = 0;
+			slotSeen[slot] = 0L;
+		}
+		if ((slotRows[slot] >> entry & 1) == 0) {
+			long bits = 0L;
+			Direction in = DIRS[entry];
+			for (int d = 0; d < 6; d++) {
+				if (helper.isVisibleThrough(in, DIRS[d])) {
+					bits |= 1L << (entry * 6 + d);
+				}
+			}
+			slotSeen[slot] |= bits;
+			slotRows[slot] |= 1 << entry;
+		}
+		return slotSeen[slot] >>> (entry * 6) & 0x3F;
+	}
+
+	/** The section's corner, read again only when it has moved (a move makes a new position object). */
+	private void position(int slot, BuiltChunk chunk) {
+		BlockPos pos = chunk.getPos();
+		if (slotPos[slot] != pos) {
+			slotPos[slot] = pos;
+			slotX[slot] = pos.getX();
+			slotY[slot] = pos.getY();
+			slotZ[slot] = pos.getZ();
+		}
+	}
+
+	/** {@link #inFrustum} for the section's box (its corner to 16 blocks further), from the slot's kept corner. */
+	private boolean inFrustumAt(int slot, BuiltChunk chunk) {
+		if (!fast) {
+			return view.isBoxInFrustum(chunk.field_11071);
+		}
+		position(slot, chunk);
+		double minX = slotX[slot] - viewX;
+		double minY = slotY[slot] - viewY;
+		double minZ = slotZ[slot] - viewZ;
+		double maxX = slotX[slot] + 16 - viewX;
+		double maxY = slotY[slot] + 16 - viewY;
+		double maxZ = slotZ[slot] + 16 - viewZ;
+		double[] p = planes;
+		for (int i = 0; i < 24; i += 4) {
+			double a = p[i];
+			double b = p[i + 1];
+			double c = p[i + 2];
+			double x = a > 0 ? maxX : minX;
+			double y = b > 0 ? maxY : minY;
+			double z = c > 0 ? maxZ : minZ;
+			if (!(a * x + b * y + c * z + p[i + 3] > 0.0)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** The section the storage keeps for this block position when it really is at that position, else null. */
