@@ -118,13 +118,14 @@ public final class ParallelExtract {
 	/**
 	 * Whether the helpers' states are waited for only where the game first
 	 * reads them (LevelRenderer.submitEntities), so the render thread sets
-	 * up the rest of the frame meanwhile. Not with a shaders mod: its shadow
-	 * pass reads them before. Off with -Dpolarium.lateJoin=false.
+	 * up the rest of the frame meanwhile. Not while a shader pack is on: its
+	 * shadow pass reads them before. Off with -Dpolarium.lateJoin=false.
 	 */
-	private static final boolean LATE_JOIN = !"false".equals(System.getProperty("polarium.lateJoin")) && !loaded("iris", "oculus");
+	private static final boolean LATE_JOIN = !"false".equals(System.getProperty("polarium.lateJoin"));
 
+	/** The same answer all through a frame (ShaderPacks decides once, at its start). */
 	public static boolean lateJoin() {
-		return LATE_JOIN;
+		return LATE_JOIN && !ShaderPacks.paused();
 	}
 
 	public static boolean enabled() {

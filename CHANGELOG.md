@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Minecraft 26.2 and 26.3: with Iris installed and no shader pack on, GPU
+  drawing now stays on (before, having Iris installed turned it off for the
+  whole session). Turning a shader pack on pauses it from the next frame and
+  turning the pack off brings it back, with no restart; the in-game notice
+  only appears while a pack is on and says GPU drawing is paused. Iris is
+  asked through its API (`isShaderPackInUse`) once a frame; if it can't be
+  asked, entity models stay on the game's renderer as before. Nothing changes
+  without Iris. The late join of entity states follows the same switch.
+
 ## 0.32.1
 
 - Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.
