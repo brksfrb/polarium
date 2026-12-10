@@ -511,7 +511,7 @@ public final class GpuText implements GpuFeature {
 
 	@Override
 	public void prepareDraws() {
-		if (!uploaded && !groups.stream().allMatch(List::isEmpty)) {
+		if (!uploaded && !groups.stream().allMatch(List::isEmpty) && !GpuBatches.disabledNow()) {
 			upload();
 			uploaded = true;
 		}
@@ -703,6 +703,13 @@ public final class GpuText implements GpuFeature {
 		}
 		uploaded = false;
 		frame++;
+		if (com.arcticlauncher.polarium.ShaderPacks.paused()) {
+			// Nothing is drawn from them while a shader pack is on; made again when it's off.
+			for (int slot = 0; slot < FRAMES_IN_FLIGHT; slot++) {
+				itemBuffers[slot] = GpuBatches.closed(itemBuffers[slot]);
+				tagBuffers[slot] = GpuBatches.closed(tagBuffers[slot]);
+			}
+		}
 	}
 }
 //#endif
