@@ -610,7 +610,8 @@ public final class GpuBatches implements GpuFeature {
 	public static void announce() {
 		if (!announced) {
 			announced = true;
-			LOG.info(ShaderPacks.installed() && !MODEL_MOD
+			LOG.info(ShaderPacks.cantAsk() ? "Polarium: a shaders mod is installed; entity models stay on the game's renderer"
+					: ShaderPacks.installed() && !MODEL_MOD
 					? "Polarium: a shaders mod is installed; entity models are drawn on the GPU while no shader pack is on"
 					: MODEL_MOD ? "Polarium: a mod that changes entity models is installed; they stay on the game's renderer"
 					: "Polarium: entity models drawn on the GPU");
