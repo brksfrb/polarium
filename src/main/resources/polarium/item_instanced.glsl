@@ -31,8 +31,13 @@ void polarium_main() {
     vec4 local = vec4(Position, 1.0);
     mat3 linear = transpose(mat3(row0.xyz, row1.xyz, row2.xyz));
 
+    vec3 c0 = cross(linear[1], linear[2]);
+    vec3 c1 = cross(linear[2], linear[0]);
+    vec3 c2 = cross(linear[0], linear[1]);
+    float det = dot(linear[0], c0);
+    vec3 n = mat3(c0, c1, c2) * Normal;
     minecraft_Position = vec3(dot(row0, local), dot(row1, local), dot(row2, local));
-    minecraft_Normal = normalize(transpose(inverse(linear)) * Normal);
+    minecraft_Normal = normalize(det < 0.0 ? -n : n);
     minecraft_Color = UV1.x >= 0 ? texelFetch(PolariumInstances, entity + 4 + UV1.x) : vec4(1.0);
     minecraft_UV0 = UV0;
     minecraft_UV1 = ivec2(coords.xy);

@@ -30,7 +30,7 @@ in vec2 UV0;
 in ivec2 UV1; // x: the vertex's model part; y: its moving part (skeleton format; 6: the root)
 in vec3 Normal;
 
-// rotationZYX(z, y, x): Rz * Ry * Rx.
+// Closed-form rotationZYX(z, y, x): Rz * Ry * Rx (column-major).
 mat3 polarium_rotation(float x, float y, float z) {
     float sx = sin(x);
     float cx = cos(x);
@@ -38,57 +38,82 @@ mat3 polarium_rotation(float x, float y, float z) {
     float cy = cos(y);
     float sz = sin(z);
     float cz = cos(z);
-    mat3 rx = mat3(1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx);
-    mat3 ry = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy);
-    mat3 rz = mat3(cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0);
-    return rz * ry * rx;
+    return mat3(
+        cz * cy, sz * cy, -sy,
+        cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx,
+        cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx
+    );
+}
+
+// Fast normal transform equivalent to normalize(transpose(inverse(m)) * n) via cofactor matrix.
+vec3 polarium_normal(mat3 m, vec3 n) {
+    vec3 c0 = cross(m[1], m[2]);
+    vec3 c1 = cross(m[2], m[0]);
+    vec3 c2 = cross(m[0], m[1]);
+    float det = dot(m[0], c0);
+    vec3 transformed = mat3(c0, c1, c2) * n;
+    return normalize(det < 0.0 ? -transformed : transformed);
 }
 
 void polarium_main() {
     int entity = PolariumBase.x + gl_InstanceID * PolariumBase.y;
-    vec4 color = texelFetch(PolariumInstances, entity);
-    vec4 coords = texelFetch(PolariumInstances, entity + 1);
-    vec4 placement = texelFetch(PolariumInstances, entity + 2);
     vec4 partsWhere = texelFetch(PolariumInstances, entity + 3);
     int block = partsWhere.x < 0.0 ? entity + 4 : int(partsWhere.x);
     vec3 position;
-    mat3 linear;
+    vec3 normal;
     if (partsWhere.y > 0.5) {
+        int drawn = int(texelFetch(PolariumInstances, block + 3).x);
+        if (((drawn >> UV1.x) & 1) == 0) {
+            // Hidden part: skip root/part fetches, trig, and matrix math entirely.
+            minecraft_Position = vec3(0.0);
+            minecraft_Normal = Normal;
+            minecraft_Color = vec4(0.0);
+            minecraft_UV0 = vec2(0.0);
+            minecraft_UV1 = ivec2(0);
+            minecraft_UV2 = ivec2(0);
+            minecraft_main();
+            gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+            return;
+        }
         vec4 root0 = texelFetch(PolariumInstances, block);
         vec4 root1 = texelFetch(PolariumInstances, block + 1);
         vec4 root2 = texelFetch(PolariumInstances, block + 2);
-        int drawn = int(texelFetch(PolariumInstances, block + 3).x);
         vec3 local = Position;
-        mat3 part = mat3(1.0);
+        mat3 linear = transpose(mat3(root0.xyz, root1.xyz, root2.xyz));
         if (UV1.y < 6) {
             int at = block + 4 + UV1.y * 3;
             vec4 a = texelFetch(PolariumInstances, at);
             vec4 b = texelFetch(PolariumInstances, at + 1);
             vec4 c = texelFetch(PolariumInstances, at + 2);
-            mat3 rotation = (a.w != 0.0 || b.x != 0.0 || b.y != 0.0) ? polarium_rotation(a.w, b.x, b.y) : mat3(1.0);
-            part = rotation * mat3(b.z, 0.0, 0.0, 0.0, b.w, 0.0, 0.0, 0.0, c.x);
-            local = a.xyz / 16.0 + part * Position;
+            mat3 part;
+            if (a.w != 0.0 || b.x != 0.0 || b.y != 0.0) {
+                mat3 rot = polarium_rotation(a.w, b.x, b.y);
+                part = mat3(rot[0] * b.z, rot[1] * b.w, rot[2] * c.x);
+            } else {
+                part = mat3(b.z, 0.0, 0.0, 0.0, b.w, 0.0, 0.0, 0.0, c.x);
+            }
+            local = a.xyz * 0.0625 + part * Position;
+            linear = linear * part;
         }
         vec4 placed = vec4(local, 1.0);
         position = vec3(dot(root0, placed), dot(root1, placed), dot(root2, placed));
-        linear = transpose(mat3(root0.xyz, root1.xyz, root2.xyz)) * part;
-        if (((drawn >> UV1.x) & 1) == 0) {
-            // Not drawn: its faces collapse to nothing (as a zero matrix does).
-            position = vec3(0.0);
-            linear = mat3(1.0);
-        }
+        normal = polarium_normal(linear, Normal);
     } else {
         int part = block + UV1.x * 3;
         vec4 row0 = texelFetch(PolariumInstances, part);
         vec4 row1 = texelFetch(PolariumInstances, part + 1);
         vec4 row2 = texelFetch(PolariumInstances, part + 2);
         vec4 local = vec4(Position, 1.0);
-        linear = transpose(mat3(row0.xyz, row1.xyz, row2.xyz));
+        mat3 linear = transpose(mat3(row0.xyz, row1.xyz, row2.xyz));
         position = vec3(dot(row0, local), dot(row1, local), dot(row2, local));
+        normal = polarium_normal(linear, Normal);
     }
 
+    vec4 color = texelFetch(PolariumInstances, entity);
+    vec4 coords = texelFetch(PolariumInstances, entity + 1);
+    vec4 placement = texelFetch(PolariumInstances, entity + 2);
     minecraft_Position = position;
-    minecraft_Normal = normalize(transpose(inverse(linear)) * Normal);
+    minecraft_Normal = normal;
     minecraft_Color = color;
     minecraft_UV0 = placement.xy + UV0 * placement.zw;
     minecraft_UV1 = ivec2(coords.xy);
