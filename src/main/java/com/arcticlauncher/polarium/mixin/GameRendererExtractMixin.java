@@ -49,6 +49,7 @@ abstract class GameRendererExtractMixin {
 	//#endif
 		// The level's entity states in, whatever happened (no level drawn this frame, say).
 		ParallelExtract.finish();
+		com.arcticlauncher.polarium.Workers.rest();
 		com.arcticlauncher.polarium.PreparedTexts.newFrame();
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.RENDER);
 		com.arcticlauncher.polarium.Timeline.frame();

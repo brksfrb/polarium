@@ -35,10 +35,13 @@ public final class Workers {
 	 * the others instead of keeping the frame waiting.
 	 */
 	public static final int PARTS = (HELPERS + 1) * 4;
+	/** Scale default spin-watch time to CPU count so low-end 2-4 core machines don't burn CPU & starve render/GL threads. */
+	private static final int CPUS = Runtime.getRuntime().availableProcessors();
+	private static final long DEFAULT_WATCH_MICROS = CPUS <= 4 ? 25L : CPUS <= 8 ? 75L : 150L;
 	/** How long a helper watches for the next batch before sleeping (-Dpolarium.helperWatchMicros). */
-	private static final long WATCH_NANOS = Long.getLong("polarium.helperWatchMicros", 300) * 1000;
+	private static final long WATCH_NANOS = Long.getLong("polarium.helperWatchMicros", DEFAULT_WATCH_MICROS) * 1000L;
 	/** How long the render thread watches for the last jobs to finish before sleeping. */
-	private static final long CALLER_WATCH_NANOS = 50_000;
+	private static final long CALLER_WATCH_NANOS = CPUS <= 4 ? 10_000L : 50_000L;
 
 	/**
 	 * Entities per helper taking part: with fewer entities a batch is short,
@@ -52,6 +55,8 @@ public final class Workers {
 	private static final Helper[] THREADS = new Helper[HELPERS];
 	/** The batch being worked on (or the last one). */
 	private static volatile Batch current;
+	/** True between frames (during GPU submit/present/vsync): helpers park immediately instead of spinning. */
+	private static volatile boolean resting;
 	/** Only one batch at a time: another thread asking meanwhile runs its jobs itself. */
 	private static final AtomicReference<Thread> OWNER = new AtomicReference<>();
 
@@ -67,6 +72,11 @@ public final class Workers {
 	/** How many entities the level has this frame: sets how many helpers take part. */
 	public static void load(int entities) {
 		active = Math.max(1, Math.min(HELPERS, entities / ENTITIES_PER_HELPER));
+	}
+
+	/** Signal that the frame's parallel work is finished so helpers park immediately instead of spinning during present/GPU wait. */
+	public static void rest() {
+		resting = true;
 	}
 
 	private static final class Batch {
@@ -125,20 +135,26 @@ public final class Workers {
 		@Override
 		public void run() {
 			Batch seen = null;
+			boolean worked = false;
 			while (true) {
 				Batch batch = current;
 				if (batch != seen) {
 					seen = batch;
 					if (index < batch.helpers) {
 						batch.drain();
+						worked = true;
+						continue;
 					}
-					continue;
+					worked = false;
 				}
-				long until = System.nanoTime() + WATCH_NANOS;
-				while (current == seen && System.nanoTime() < until) {
-					Thread.onSpinWait();
+				if (worked && !resting && WATCH_NANOS > 0) {
+					long until = System.nanoTime() + WATCH_NANOS;
+					while (current == seen && !resting && System.nanoTime() < until) {
+						Thread.onSpinWait();
+					}
 				}
 				if (current == seen) {
+					worked = false;
 					sleeping = true;
 					if (current == seen) {
 						LockSupport.park(Workers.class);
@@ -188,6 +204,7 @@ public final class Workers {
 		try {
 			Batch batch = new Batch(jobs, caller, Math.min(active, count - 1));
 			long start = TIMING ? System.nanoTime() : 0;
+			resting = false;
 			current = batch;
 			for (int i = 0; i < batch.helpers; i++) {
 				if (THREADS[i].sleeping) {
@@ -237,6 +254,7 @@ public final class Workers {
 			return DONE;
 		}
 		Batch batch = new Batch(jobs, caller, Math.min(active, jobs.size()));
+		resting = false;
 		current = batch;
 		for (int i = 0; i < batch.helpers; i++) {
 			if (THREADS[i].sleeping) {
