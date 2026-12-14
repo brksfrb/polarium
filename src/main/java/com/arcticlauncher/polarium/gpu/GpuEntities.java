@@ -429,7 +429,7 @@ public final class GpuEntities {
 		//#else
 		family.add(prepared.outputTarget());
 		//#endif
-		family.add(prepared.scissorState());
+		family.add(GpuBatches.scissorKey(prepared.scissorState()));
 		com.mojang.blaze3d.textures.GpuTextureView texture = null;
 		for (net.minecraft.client.renderer.rendertype.PreparedRenderType.Texture t : prepared.textures()) {
 			family.add(t.name());

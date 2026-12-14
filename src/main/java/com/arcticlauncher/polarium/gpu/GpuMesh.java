@@ -7,6 +7,7 @@ import net.minecraft.resources.Identifier;
 /** A shape kept on the GPU, drawn once per entity from per-entity instance data. */
 abstract class GpuMesh {
 	final GpuBuffer vertices;
+	final com.mojang.blaze3d.buffers.GpuBufferSlice vertexSlice;
 	final int vertexCount;
 	/** Texels each entity takes in the instance buffer (the same for every entity of this mesh). */
 	final int texelsPerInstance;
@@ -16,6 +17,7 @@ abstract class GpuMesh {
 
 	GpuMesh(GpuBuffer vertices, int vertexCount, int texelsPerInstance, Identifier vertexShader) {
 		this.vertices = vertices;
+		this.vertexSlice = vertices.slice();
 		this.vertexCount = vertexCount;
 		this.texelsPerInstance = texelsPerInstance;
 		this.vertexShader = vertexShader;

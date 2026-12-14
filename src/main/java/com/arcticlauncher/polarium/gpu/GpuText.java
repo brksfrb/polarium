@@ -112,6 +112,7 @@ public final class GpuText implements GpuFeature {
 
 	// Slot numbers 0..n-1, shared by every draw.
 	private static @Nullable GpuBuffer slots;
+	private static @Nullable GpuBufferSlice slotsSlice;
 	private static int slotCount;
 
 	private static final class Batch {
@@ -587,6 +588,7 @@ public final class GpuText implements GpuFeature {
 			}
 			data.flip();
 			slots = device.createBuffer(() -> "Polarium name tag slots", GpuBuffer.USAGE_VERTEX, data);
+			slotsSlice = slots.slice();
 			slotCount = count;
 		} finally {
 			MemoryUtil.memFree(data);
@@ -620,56 +622,87 @@ public final class GpuText implements GpuFeature {
 		int slot = (int) (frame % FRAMES_IN_FLIGHT);
 		GpuBuffer items = itemBuffers[slot];
 		GpuBuffer tagData = tagBuffers[slot];
-		if (items == null || tagData == null || pool == null || slots == null) {
+		if (items == null || tagData == null || pool == null || slots == null || slotsSlice == null) {
 			return;
 		}
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+		//#if MC >= 26.3
+		RenderPass pass = java.util.Objects.requireNonNull(this.pass, "no render pass");
 		for (Batch batch : batches) {
 			if (batch.count == 0) {
 				continue;
 			}
 			PreparedRenderType type = batch.prepared;
 			int indexCount = (batch.maxVertices + 3) / 4 * 6;
-			//#if MC >= 26.3
-			RenderPass pass = java.util.Objects.requireNonNull(this.pass, "no render pass");
 			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
 			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(batch.pipeline);
 			if (compiled == null) {
 				continue;
 			}
-			{
-				pass.setPipeline(compiled);
-			//#else
-			RenderTarget target = type.outputTarget().getRenderTarget();
-			GpuTextureView color = RenderSystem.outputColorTextureOverride != null
-					? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
-			GpuTextureView depth = target.useDepth
-					? (RenderSystem.outputDepthTextureOverride != null ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
-					: null;
-			try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
-					.createRenderPass(() -> "Polarium name tags", color, Optional.empty(), depth, OptionalDouble.empty())) {
-				pass.setPipeline(batch.pipeline);
-			//#endif
-				if (type.scissorState().enabled()) {
-					pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
+			pass.setPipeline(compiled);
+			if (type.scissorState().enabled()) {
+				pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
+			}
+			RenderSystem.bindDefaultUniforms(pass);
+			pass.setUniform("DynamicTransforms", type.dynamicTransforms());
+			pass.setUniform("PolariumInstances", tagData);
+			pass.setUniform("PolariumGlyphs", pool);
+			pass.setVertexBuffer(0, slotsSlice);
+			pass.setVertexBuffer(1, items.slice(batch.offset, (long) batch.count * ITEM_BYTES));
+			for (PreparedRenderType.Texture texture : type.textures()) {
+				pass.setUniform(texture.name(), texture.textureView(), texture.sampler());
+			}
+			pass.setIndexBuffer(indices.getBuffer(indexCount), indices.type());
+			pass.drawIndexed(indexCount, batch.count, 0, 0, 0);
+		}
+		//#else
+		RenderPass pass = null;
+		net.minecraft.client.renderer.rendertype.OutputTarget passTarget = null;
+		com.mojang.blaze3d.systems.ScissorState passScissor = null;
+		try {
+			for (Batch batch : batches) {
+				if (batch.count == 0) {
+					continue;
 				}
-				RenderSystem.bindDefaultUniforms(pass);
+				PreparedRenderType type = batch.prepared;
+				if (pass == null || type.outputTarget() != passTarget || !GpuBatches.sameScissor(type.scissorState(), passScissor)) {
+					if (pass != null) {
+						pass.close();
+					}
+					RenderTarget target = type.outputTarget().getRenderTarget();
+					GpuTextureView color = RenderSystem.outputColorTextureOverride != null
+							? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
+					GpuTextureView depth = target.useDepth
+							? (RenderSystem.outputDepthTextureOverride != null ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
+							: null;
+					pass = RenderSystem.getDevice().createCommandEncoder()
+							.createRenderPass(() -> "Polarium name tags", color, Optional.empty(), depth, OptionalDouble.empty());
+					if (type.scissorState().enabled()) {
+						pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
+					}
+					RenderSystem.bindDefaultUniforms(pass);
+					pass.setUniform("PolariumInstances", tagData);
+					pass.setUniform("PolariumGlyphs", pool);
+					pass.setVertexBuffer(0, slotsSlice);
+					passTarget = type.outputTarget();
+					passScissor = type.scissorState();
+				}
+				int indexCount = (batch.maxVertices + 3) / 4 * 6;
+				pass.setPipeline(batch.pipeline);
 				pass.setUniform("DynamicTransforms", type.dynamicTransforms());
-				pass.setUniform("PolariumInstances", tagData);
-				pass.setUniform("PolariumGlyphs", pool);
-				pass.setVertexBuffer(0, slots.slice());
 				pass.setVertexBuffer(1, items.slice(batch.offset, (long) batch.count * ITEM_BYTES));
 				for (PreparedRenderType.Texture texture : type.textures()) {
-					//#if MC >= 26.3
-					pass.setUniform(texture.name(), texture.textureView(), texture.sampler());
-					//#else
 					pass.bindTexture(texture.name(), texture.textureView(), texture.sampler());
-					//#endif
 				}
 				pass.setIndexBuffer(indices.getBuffer(indexCount), indices.type());
 				pass.drawIndexed(indexCount, batch.count, 0, 0, 0);
 			}
+		} finally {
+			if (pass != null) {
+				pass.close();
+			}
 		}
+		//#endif
 	}
 
 	@Override

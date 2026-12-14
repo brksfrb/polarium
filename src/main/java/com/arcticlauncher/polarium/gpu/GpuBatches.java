@@ -199,7 +199,7 @@ public final class GpuBatches implements GpuFeature {
 		for (int i = group.size() - 1; i >= 0; i--) {
 			Batch batch = group.get(i);
 			if (batch.mesh == mesh && batch.atlas == atlas
-					&& (atlas == null ? batch.prepared.equals(preparedType) : sameButSampler0(batch.prepared, preparedType))) {
+					&& (atlas == null ? samePrepared(batch.prepared, preparedType) : sameButSampler0(batch.prepared, preparedType))) {
 				return batch;
 			}
 			if (!anyOrder || !batch.anyOrder) {
@@ -207,6 +207,40 @@ public final class GpuBatches implements GpuFeature {
 			}
 		}
 		return null;
+	}
+
+	/** Value equality for ScissorState (the game's class does not override equals/hashCode). */
+	static boolean sameScissor(@Nullable ScissorState a, @Nullable ScissorState b) {
+		if (a == b) {
+			return true;
+		}
+		if (a == null || b == null) {
+			return false;
+		}
+		boolean enabled = a.enabled();
+		if (enabled != b.enabled()) {
+			return false;
+		}
+		return !enabled || (a.x() == b.x() && a.y() == b.y() && a.width() == b.width() && a.height() == b.height());
+	}
+
+	/** HashMap-safe key for a ScissorState (zero allocation when scissor is disabled). */
+	static Object scissorKey(ScissorState s) {
+		return s.enabled() ? List.of(s.x(), s.y(), s.width(), s.height()) : Boolean.FALSE;
+	}
+
+	/** Value equality for PreparedRenderType, comparing ScissorState by value. */
+	private static boolean samePrepared(PreparedRenderType a, PreparedRenderType b) {
+		if (a == b) {
+			return true;
+		}
+		//#if MC >= 26.3
+		boolean sameTarget = a.oitPipelineSet() == b.oitPipelineSet();
+		//#else
+		boolean sameTarget = a.outputTarget() == b.outputTarget();
+		//#endif
+		return a.pipeline() == b.pipeline() && sameTarget && sameScissor(a.scissorState(), b.scissorState())
+				&& a.dynamicTransforms().equals(b.dynamicTransforms()) && a.textures().equals(b.textures());
 	}
 
 	/** The same render type but for the texture bound as Sampler0 (the one an atlas replaces). */
@@ -219,7 +253,7 @@ public final class GpuBatches implements GpuFeature {
 		//#else
 		boolean sameTarget = a.outputTarget() == b.outputTarget();
 		//#endif
-		if (a.pipeline() != b.pipeline() || !sameTarget || !a.scissorState().equals(b.scissorState())
+		if (a.pipeline() != b.pipeline() || !sameTarget || !sameScissor(a.scissorState(), b.scissorState())
 				|| a.textures().size() != b.textures().size()) {
 			return false;
 		}
@@ -469,7 +503,7 @@ public final class GpuBatches implements GpuFeature {
 			pass.setUniform("DynamicTransforms", type.dynamicTransforms());
 			pass.setUniform("PolariumInstances", instances);
 			pass.setUniform("PolariumDraw", draws.slice(batch.drawOffset, 16));
-			pass.setVertexBuffer(0, batch.mesh.vertices.slice());
+			pass.setVertexBuffer(0, batch.mesh.vertexSlice);
 			for (PreparedRenderType.Texture texture : type.textures()) {
 				GpuTextureView view = batch.atlas != null && "Sampler0".equals(texture.name()) ? batch.atlas : texture.textureView();
 				pass.setUniform(texture.name(), view, texture.sampler());
@@ -489,22 +523,38 @@ public final class GpuBatches implements GpuFeature {
 		RenderPass pass = null;
 		OutputTarget passTarget = null;
 		ScissorState passScissor = null;
+		RenderPipeline lastPipeline = null;
+		GpuBufferSlice lastTransforms = null;
+		GpuMesh lastMesh = null;
 		try {
 			for (Batch batch : batches) {
 				PreparedRenderType type = batch.prepared;
-				if (pass == null || type.outputTarget() != passTarget || !type.scissorState().equals(passScissor)) {
+				if (pass == null || type.outputTarget() != passTarget || !sameScissor(type.scissorState(), passScissor)) {
 					if (pass != null) {
 						pass.close();
 					}
 					pass = openPass(type, instances);
 					passTarget = type.outputTarget();
 					passScissor = type.scissorState();
+					lastPipeline = null;
+					lastTransforms = null;
+					lastMesh = null;
 				}
 				int indexCount = batch.mesh.vertexCount / 4 * 6;
-				pass.setPipeline(batch.pipeline);
-				pass.setUniform("DynamicTransforms", type.dynamicTransforms());
+				if (batch.pipeline != lastPipeline) {
+					pass.setPipeline(batch.pipeline);
+					lastPipeline = batch.pipeline;
+				}
+				GpuBufferSlice transforms = type.dynamicTransforms();
+				if (!transforms.equals(lastTransforms)) {
+					pass.setUniform("DynamicTransforms", transforms);
+					lastTransforms = transforms;
+				}
 				pass.setUniform("PolariumDraw", draws.slice(batch.drawOffset, 16));
-				pass.setVertexBuffer(0, batch.mesh.vertices.slice());
+				if (batch.mesh != lastMesh) {
+					pass.setVertexBuffer(0, batch.mesh.vertexSlice);
+					lastMesh = batch.mesh;
+				}
 				for (PreparedRenderType.Texture texture : type.textures()) {
 					GpuTextureView view = batch.atlas != null && "Sampler0".equals(texture.name()) ? batch.atlas : texture.textureView();
 					pass.bindTexture(texture.name(), view, texture.sampler());
