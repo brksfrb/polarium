@@ -492,6 +492,7 @@ public final class CrowdBench implements ClientModInitializer {
 				if (SHOWCASE) {
 					showcase();
 				} else {
+					com.arcticlauncher.polarium.Timeline.beginBenchWindow();
 					measure(new ArrayList<>(), SECONDS);
 				}
 			}), WARMUP_SECONDS, TimeUnit.SECONDS);
@@ -512,6 +513,7 @@ public final class CrowdBench implements ClientModInitializer {
 	}
 
 	private static void finish(List<Integer> samples) {
+		com.arcticlauncher.polarium.Timeline.endBenchWindow("crowd-" + COUNT + "p-" + SKINS + "s");
 		Minecraft mc = Minecraft.getInstance();
 		double average = samples.stream().mapToInt(Integer::intValue).average().orElse(0);
 		int min = samples.stream().mapToInt(Integer::intValue).min().orElse(0);

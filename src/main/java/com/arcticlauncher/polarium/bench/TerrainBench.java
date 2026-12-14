@@ -105,7 +105,10 @@ public final class TerrainBench implements ClientModInitializer {
 		mc.player.getAbilities().flying = true;
 		mc.player.onUpdateAbilities();
 		LOG.info("terrain bench: warming up {}s", WARMUP);
-		TIMER.schedule(() -> run(() -> measure(new ArrayList<>(), SECONDS)), WARMUP, TimeUnit.SECONDS);
+		TIMER.schedule(() -> run(() -> {
+			com.arcticlauncher.polarium.Timeline.beginBenchWindow();
+			measure(new ArrayList<>(), SECONDS);
+		}), WARMUP, TimeUnit.SECONDS);
 	}
 
 	private static void measure(List<Integer> samples, int left) {
@@ -121,6 +124,7 @@ public final class TerrainBench implements ClientModInitializer {
 			TIMER.schedule(() -> run(() -> measure(samples, left - 1)), 1, TimeUnit.SECONDS);
 			return;
 		}
+		com.arcticlauncher.polarium.Timeline.endBenchWindow("terrain-rd" + RENDER_DISTANCE);
 		double avg = samples.stream().mapToInt(Integer::intValue).average().orElse(0);
 		int min = samples.stream().mapToInt(Integer::intValue).min().orElse(0);
 		LOG.info(String.format(java.util.Locale.ROOT, "terrain bench: RESULT polarium=%s rd=%d fps_avg=%.1f fps_min=%d samples=%s",

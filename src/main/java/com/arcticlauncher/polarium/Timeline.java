@@ -7,6 +7,8 @@ package com.arcticlauncher.polarium;
  */
 public final class Timeline {
 	public static final boolean ON = Boolean.getBoolean("polarium.debugTimeline");
+	/** -Dpolarium.bench.frametimes=true: record per-frame durations & GC stats during benchmark windows. */
+	public static final boolean BENCH_FRAMETIMES = Boolean.getBoolean("polarium.bench.frametimes");
 	/** -Dpolarium.debugReports=true (or the timeline): every 10 s, how many entities took how many draws, and why some didn't. */
 	public static final boolean REPORTS = ON || Boolean.getBoolean("polarium.debugReports");
 
@@ -35,8 +37,102 @@ public final class Timeline {
 		}
 	}
 
+	private static boolean benchActive;
+	private static long benchLastNs;
+	private static long[] benchFrames = new long[32768];
+	private static int benchCount;
+	private static long benchGcCountStart;
+	private static long benchGcMsStart;
+
+	public static void beginBenchWindow() {
+		if (!BENCH_FRAMETIMES) {
+			return;
+		}
+		benchCount = 0;
+		benchLastNs = 0;
+		long[] gc = gcTotals();
+		benchGcCountStart = gc[0];
+		benchGcMsStart = gc[1];
+		benchActive = true;
+	}
+
+	public static String endBenchWindow(String label) {
+		if (!BENCH_FRAMETIMES || !benchActive) {
+			return "";
+		}
+		benchActive = false;
+		int n = benchCount;
+		if (n == 0) {
+			return "";
+		}
+		long[] gc = gcTotals();
+		long gcCount = gc[0] - benchGcCountStart;
+		long gcMs = gc[1] - benchGcMsStart;
+		long[] sorted = java.util.Arrays.copyOf(benchFrames, n);
+		java.util.Arrays.sort(sorted);
+		long totalNs = 0;
+		int spikes16 = 0;
+		int spikes33 = 0;
+		for (long dt : sorted) {
+			totalNs += dt;
+			if (dt > 16_666_667L) {
+				spikes16++;
+			}
+			if (dt > 33_333_333L) {
+				spikes33++;
+			}
+		}
+		double avgMs = (totalNs / 1e6) / n;
+		double avgFps = avgMs > 0 ? 1000.0 / avgMs : 0;
+		double p50 = sorted[Math.min(n - 1, (int) (n * 0.50))] / 1e6;
+		double p95 = sorted[Math.min(n - 1, (int) (n * 0.95))] / 1e6;
+		double p99 = sorted[Math.min(n - 1, (int) (n * 0.99))] / 1e6;
+		double maxMs = sorted[n - 1] / 1e6;
+		int low1Count = Math.max(1, n / 100);
+		long low1Ns = 0;
+		for (int i = n - low1Count; i < n; i++) {
+			low1Ns += sorted[i];
+		}
+		double low1Ms = (low1Ns / 1e6) / low1Count;
+		double low1Fps = low1Ms > 0 ? 1000.0 / low1Ms : 0;
+		int low01Count = Math.max(1, n / 1000);
+		long low01Ns = 0;
+		for (int i = n - low01Count; i < n; i++) {
+			low01Ns += sorted[i];
+		}
+		double low01Ms = (low01Ns / 1e6) / low01Count;
+		double low01Fps = low01Ms > 0 ? 1000.0 / low01Ms : 0;
+		String summary = String.format(java.util.Locale.ROOT,
+				"FRAMETIMES label=%s frames=%d avg_ms=%.3f avg_fps=%.1f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f low1_fps=%.1f low01_fps=%.1f max_ms=%.3f spikes16=%d spikes33=%d gc_count=%d gc_ms=%d",
+				label, n, avgMs, avgFps, p50, p95, p99, low1Fps, low01Fps, maxMs, spikes16, spikes33, gcCount, gcMs);
+		org.slf4j.LoggerFactory.getLogger("Polarium bench").info(summary);
+		return summary;
+	}
+
+	private static long[] gcTotals() {
+		long count = 0;
+		long ms = 0;
+		for (java.lang.management.GarbageCollectorMXBean bean : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+			long c = bean.getCollectionCount();
+			long t = bean.getCollectionTime();
+			if (c > 0) count += c;
+			if (t > 0) ms += t;
+		}
+		return new long[] {count, ms};
+	}
+
 	/** A frame ended (render thread). */
 	public static void frame() {
+		if (benchActive) {
+			long now = System.nanoTime();
+			if (benchLastNs != 0) {
+				if (benchCount == benchFrames.length) {
+					benchFrames = java.util.Arrays.copyOf(benchFrames, benchFrames.length * 2);
+				}
+				benchFrames[benchCount++] = now - benchLastNs;
+			}
+			benchLastNs = now;
+		}
 		if (!ON) {
 			return;
 		}
