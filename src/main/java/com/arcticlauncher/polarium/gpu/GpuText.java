@@ -74,8 +74,9 @@ public final class GpuText implements GpuFeature {
 	static final Identifier BACKGROUND_SHADER = Identifier.fromNamespaceAndPath("polarium", "core/text_background_pooled");
 	private static final Identifier GAME_TEXT = Identifier.withDefaultNamespace("core/text");
 	private static final Identifier GAME_BACKGROUND = Identifier.withDefaultNamespace("core/text_background");
-	private static final int FRAMES_IN_FLIGHT = 3;
-	private final FrameFences fences = new FrameFences(FRAMES_IN_FLIGHT);
+	private static final int BASE_SLOTS = 3;
+	private static final int MAX_SLOTS = 6;
+	private final FrameFences fences = new FrameFences(BASE_SLOTS, MAX_SLOTS);
 	private static final boolean ENABLED = !"false".equals(System.getProperty("polarium.gpuText"));
 
 	/** Whether name tags go to the GPU at all. */
@@ -91,8 +92,9 @@ public final class GpuText implements GpuFeature {
 	private boolean uploaded;
 	private long frame;
 	private long lastReport;
-	private final GpuBuffer[] itemBuffers = new GpuBuffer[FRAMES_IN_FLIGHT];
-	private final GpuBuffer[] tagBuffers = new GpuBuffer[FRAMES_IN_FLIGHT];
+	private final GpuBuffer[] itemBuffers = new GpuBuffer[MAX_SLOTS];
+	private final GpuBuffer[] tagBuffers = new GpuBuffer[MAX_SLOTS];
+	private int activeSlot = -1;
 
 	// The glyph pool: runs' vertices, placed once and drawn from every frame. One
 	// for every GpuText (the game has several name tag renderers), since a run
@@ -520,7 +522,6 @@ public final class GpuText implements GpuFeature {
 
 	private void upload() {
 		GpuDevice device = RenderSystem.getDevice();
-		int slot = (int) (frame % FRAMES_IN_FLIGHT);
 		flushPool(device);
 		long itemBytes = 0;
 		int maxVertices = 0;
@@ -535,14 +536,18 @@ public final class GpuText implements GpuFeature {
 			return;
 		}
 		ensureSlots(device, maxVertices);
-		if (!fences.await(slot)) {
+		int acquired = fences.acquire();
+		int slot = acquired >= 0 ? acquired : ~acquired;
+		if (acquired < 0) {
 			itemBuffers[slot] = GpuBatches.closed(itemBuffers[slot]);
 			tagBuffers[slot] = GpuBatches.closed(tagBuffers[slot]);
 		}
-		itemBuffers[slot] = ensure(device, itemBuffers[slot], itemBytes, GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE, "Polarium name tag runs");
+		activeSlot = slot;
+		itemBuffers[slot] = ensure(device, itemBuffers[slot], itemBytes,
+				GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_HINT_CLIENT_STORAGE, "Polarium name tag runs");
 		long tagBytes = (long) tags.texels() * 16;
 		tagBuffers[slot] = ensure(device, tagBuffers[slot], tagBytes,
-				GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, "Polarium name tags");
+				GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_HINT_CLIENT_STORAGE, "Polarium name tags");
 		try (GpuBufferSlice.MappedView view = itemBuffers[slot].slice(0, itemBytes).map(false, true)) {
 			java.nio.IntBuffer out = view.data().order(ByteOrder.nativeOrder()).asIntBuffer();
 			for (List<Batch> group : groups) {
@@ -619,7 +624,10 @@ public final class GpuText implements GpuFeature {
 	}
 
 	private void draw(List<Batch> batches) {
-		int slot = (int) (frame % FRAMES_IN_FLIGHT);
+		int slot = activeSlot;
+		if (slot < 0) {
+			return;
+		}
 		GpuBuffer items = itemBuffers[slot];
 		GpuBuffer tagData = tagBuffers[slot];
 		if (items == null || tagData == null || pool == null || slots == null || slotsSlice == null) {
@@ -731,9 +739,10 @@ public final class GpuText implements GpuFeature {
 		prepared.clear();
 		tags.clear();
 		current = null;
-		if (uploaded) {
-			fences.mark((int) (frame % FRAMES_IN_FLIGHT));
+		if (uploaded && activeSlot >= 0) {
+			fences.mark(activeSlot);
 		}
+		activeSlot = -1;
 		uploaded = false;
 		frame++;
 	}

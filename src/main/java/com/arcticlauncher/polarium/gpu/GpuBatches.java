@@ -28,7 +28,6 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.jspecify.annotations.Nullable;
-import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,8 +49,9 @@ public final class GpuBatches implements GpuFeature {
 	private static final boolean MODEL_MOD = loaded("entity_model_features", "figura");
 	/** Meshes unused for this many frames are freed (models from a resource reload, say). */
 	static final long MESH_IDLE_FRAMES = 600;
-	private static final int FRAMES_IN_FLIGHT = 3;
-	private final FrameFences fences = new FrameFences(FRAMES_IN_FLIGHT);
+	private static final int BASE_SLOTS = 3;
+	private static final int MAX_SLOTS = 6;
+	private final FrameFences fences = new FrameFences(BASE_SLOTS, MAX_SLOTS);
 	private static volatile boolean disabled = SHADER_MOD || MODEL_MOD;
 	private static boolean announced;
 
@@ -72,8 +72,9 @@ public final class GpuBatches implements GpuFeature {
 	private long frame;
 	private long lastReport;
 	private static final long REPORT_NANOS = 10_000_000_000L;
-	private final GpuBuffer[] instanceBuffers = new GpuBuffer[FRAMES_IN_FLIGHT];
-	private final GpuBuffer[] drawBuffers = new GpuBuffer[FRAMES_IN_FLIGHT];
+	private final GpuBuffer[] instanceBuffers = new GpuBuffer[MAX_SLOTS];
+	private final GpuBuffer[] drawBuffers = new GpuBuffer[MAX_SLOTS];
+	private int activeSlot = -1;
 
 	private static final class Batch {
 		PreparedRenderType prepared;
@@ -313,10 +314,13 @@ public final class GpuBatches implements GpuFeature {
 				return;
 			}
 			com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.CROWD_DRAWS);
+			if (activeSlot < 0) {
+				return;
+			}
 			//#if MC >= 26.3
-			drawInto(java.util.Objects.requireNonNull(pass, "no render pass"), stage, groups.get(groupIndex), instanceBuffers[slot()], drawBuffers[slot()]);
+			drawInto(java.util.Objects.requireNonNull(pass, "no render pass"), stage, groups.get(groupIndex), instanceBuffers[activeSlot], drawBuffers[activeSlot]);
 			//#else
-			drawAll(groups.get(groupIndex), instanceBuffers[slot()], drawBuffers[slot()]);
+			drawAll(groups.get(groupIndex), instanceBuffers[activeSlot], drawBuffers[activeSlot]);
 			//#endif
 			com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.CROWD_DRAWS);
 		} catch (RuntimeException e) {
@@ -390,28 +394,31 @@ public final class GpuBatches implements GpuFeature {
 		if (texels == 0) {
 			return;
 		}
-		int slot = slot();
-		if (!fences.await(slot)) {
+		int acquired = fences.acquire();
+		int slot = acquired >= 0 ? acquired : ~acquired;
+		if (acquired < 0) {
 			instanceBuffers[slot] = closed(instanceBuffers[slot]);
 			drawBuffers[slot] = closed(drawBuffers[slot]);
 		}
+		activeSlot = slot;
 		instanceBuffers[slot] = ensure(device, instanceBuffers[slot], texels * 16,
-				GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, "Polarium entity instances");
+				GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_HINT_CLIENT_STORAGE,
+				"Polarium entity instances");
 		drawBuffers[slot] = ensure(device, drawBuffers[slot], drawBytes,
-				GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, "Polarium entity draws");
-		ByteBuffer drawBytesBuffer = MemoryUtil.memCalloc((int) drawBytes).order(ByteOrder.nativeOrder());
+				GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_HINT_CLIENT_STORAGE,
+				"Polarium entity draws");
 		try (GpuBufferSlice.MappedView view = instanceBuffers[slot].slice(0, texels * 16).map(false, true)) {
 			ByteBuffer instanceBytes = view.data().order(ByteOrder.nativeOrder());
 			copyInstances(instanceBytes, texels);
+		}
+		try (GpuBufferSlice.MappedView drawView = drawBuffers[slot].slice(0, drawBytes).map(false, true)) {
+			ByteBuffer drawBytesBuffer = drawView.data().order(ByteOrder.nativeOrder());
 			for (List<Batch> group : groups) {
 				for (Batch batch : group) {
 					drawBytesBuffer.putInt((int) batch.drawOffset, batch.firstTexel);
 					drawBytesBuffer.putInt((int) batch.drawOffset + 4, batch.mesh.texelsPerInstance);
 				}
 			}
-			device.createCommandEncoder().writeToBuffer(drawBuffers[slot].slice(0, drawBytes), drawBytesBuffer);
-		} finally {
-			MemoryUtil.memFree(drawBytesBuffer);
 		}
 	}
 
@@ -600,9 +607,10 @@ public final class GpuBatches implements GpuFeature {
 			spare.addAll(group);
 		}
 		report(entities, draws);
-		if (uploaded) {
-			fences.mark(slot());
+		if (uploaded && activeSlot >= 0) {
+			fences.mark(activeSlot);
 		}
+		activeSlot = -1;
 		afterFrame.run();
 		groups.clear();
 		prepared.clear();
@@ -624,9 +632,6 @@ public final class GpuBatches implements GpuFeature {
 		}
 	}
 
-	private int slot() {
-		return (int) (frame % FRAMES_IN_FLIGHT);
-	}
 
 	/** Free the meshes in {@code meshes} not drawn for a while. */
 	static void evictIdle(Map<?, ? extends GpuMesh> meshes, long frame) {
