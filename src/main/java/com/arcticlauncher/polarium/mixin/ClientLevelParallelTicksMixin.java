@@ -32,6 +32,11 @@ abstract class ClientLevelParallelTicksMixin {
 		return (ClientLevel) (Object) this;
 	}
 
+	@Inject(method = "addEntity", at = @At("HEAD"))
+	private void polarium$entityAdded(Entity entity, CallbackInfo ci) {
+		com.arcticlauncher.polarium.CollidableEntities.onAdded(entity);
+	}
+
 	@Inject(method = "tickEntities", at = @At("HEAD"))
 	private void polarium$begin(CallbackInfo ci) {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.TICK_ENTITIES);
