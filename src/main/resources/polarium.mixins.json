@@ -79,7 +79,9 @@
 		"EntityRendererLightCoordsAccess",
 		"LevelRendererChunkPrepMixin",
 		"EntityGetterCollisionMixin",
-		"InterpolationSkipMixin"
+		"InterpolationSkipMixin",
+		"FrustumAccess",
+		"EntityRendererCullMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -96,6 +96,8 @@ final class CrowdRecipe {
 	/** Drawn the game's way: something about this player the crowd path can't reproduce (why, for the log). */
 	@Nullable String unsupported;
 	long lastSeen;
+	/** Marked true when evicted or replaced in Crowd.RECIPES so kept-state fast paths re-lookup. */
+	boolean evicted;
 	/** Per model entry: the bucket whose submit covers it (see Crowd.Bucket#groupKey), and when that was worked out. */
 	Crowd.Bucket @Nullable [] groups;
 	long groupsFrame;

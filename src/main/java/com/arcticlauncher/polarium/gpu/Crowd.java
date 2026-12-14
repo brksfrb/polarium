@@ -6,6 +6,7 @@ import com.arcticlauncher.polarium.mixin.EntityRendererNameAccess;
 import com.arcticlauncher.polarium.mixin.LivingEntityRendererAccess;
 import com.mojang.blaze3d.vertex.PoseStack;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrays;
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -86,7 +87,7 @@ public final class Crowd {
 	private static final boolean CROWD_TAGS = !"false".equals(System.getProperty("polarium.crowdTags"));
 
 	private static final CrowdRecorder RECORDER = new CrowdRecorder();
-	private static final Map<Integer, CrowdRecipe> RECIPES = new HashMap<>();
+	private static final Int2ObjectOpenHashMap<CrowdRecipe> RECIPES = new Int2ObjectOpenHashMap<>();
 	private static final Map<ModelKey, Bucket> MODEL_BUCKETS = new HashMap<>();
 	private static final Map<ItemKey, ItemBucket> ITEM_BUCKETS = new HashMap<>();
 	private static final PoseStack ROOT = new PoseStack();
@@ -277,7 +278,13 @@ public final class Crowd {
 		recordedThisFrame = 0;
 		CrowdTags.beginFrame();
 		if (frame % 600 == 0) {
-			RECIPES.values().removeIf(recipe -> frame - recipe.lastSeen > IDLE_FRAMES);
+			RECIPES.values().removeIf(recipe -> {
+				if (frame - recipe.lastSeen > IDLE_FRAMES) {
+					recipe.evicted = true;
+					return true;
+				}
+				return false;
+			});
 			MODEL_BUCKETS.values().removeIf(bucket -> frame - bucket.frame > IDLE_FRAMES);
 			ITEM_BUCKETS.values().removeIf(bucket -> frame - bucket.frame > IDLE_FRAMES);
 		}
@@ -509,7 +516,10 @@ public final class Crowd {
 				recording = false;
 			}
 			recordedThisFrame++;
-			RECIPES.put(state.id, recipe);
+			CrowdRecipe replaced = RECIPES.put(state.id, recipe);
+			if (replaced != null && replaced != recipe) {
+				replaced.evicted = true;
+			}
 			if (previous != null) {
 				// Its tags' layouts stay good while their texts are the same.
 				recipe.nameLook = previous.nameLook;
@@ -695,13 +705,15 @@ public final class Crowd {
 	}
 
 	private static void check(AvatarRenderState avatar) {
-		CrowdRecipe recipe = RECIPES.get(avatar.id);
 		CrowdChecked checked = (CrowdChecked) avatar;
-		if (recipe != null && checked.polarium$checked() == recipe && com.arcticlauncher.polarium.LightStates.broughtUp()) {
+		if (com.arcticlauncher.polarium.LightStates.broughtUp()
+				&& checked.polarium$checked() instanceof CrowdRecipe cached
+				&& !cached.evicted) {
 			// Only brought up to the frame: what the recipe was checked against is as it was.
-			checked.polarium$checked(recipe, CrowdFrame.frame + 1);
+			checked.polarium$checked(cached, CrowdFrame.frame + 1);
 			return;
 		}
+		CrowdRecipe recipe = RECIPES.get(avatar.id);
 		boolean same = recipe != null && recipe.looksTheSame(avatar);
 		checked.polarium$checked(same ? recipe : null, CrowdFrame.frame + 1);
 		if (same) {

@@ -37,7 +37,7 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 			// Moonrise replaces Entity.collide; Mixin can't prepare our wrap on the merged method (crash at startup).
 			return false;
 		}
-		if (mixinClassName.endsWith(".LevelRendererChunkPrepMixin") && isModLoaded("sodium")) {
+		if (mixinClassName.endsWith(".LevelRendererChunkPrepMixin") && skipsChunkPrep(isModLoaded("sodium"))) {
 			return false;
 		}
 		return !OFF;
@@ -46,6 +46,11 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 	/** EntityCollideMixin is dropped when Moonrise is present (its wrapped call no longer exists there). */
 	static boolean skipsEntityCollide(boolean moonriseLoaded) {
 		return moonriseLoaded;
+	}
+
+	/** LevelRendererChunkPrepMixin is dropped when Sodium replaces chunk section prep. */
+	static boolean skipsChunkPrep(boolean sodiumLoaded) {
+		return sodiumLoaded;
 	}
 
 	private static boolean isModLoaded(String id) {
