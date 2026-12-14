@@ -319,9 +319,7 @@ public final class LightStates {
 		long t2 = timed ? System.nanoTime() : 0;
 		boolean appearsGlowing = Minecraft.getInstance().shouldEntityAppearGlowing(entity);
 		state.outlineColor = appearsGlowing ? ARGB.opaque(entity.getTeamColor()) : 0;
-		@SuppressWarnings({"unchecked", "rawtypes"})
-		int light = ((EntityRenderer) renderer).getPackedLightCoords(entity, partialTicks);
-		state.lightCoords = light;
+		state.lightCoords = packedLight(renderer, entity, partialTicks);
 		long t3 = timed ? System.nanoTime() : 0;
 		// LivingEntityRenderer
 		float headRot = Mth.rotLerp(partialTicks, entity.yHeadRotO, entity.yHeadRot);
@@ -373,6 +371,51 @@ public final class LightStates {
 			UP_NANOS.addAndGet(4, t5 - t4);
 			UP_NANOS.addAndGet(5, t6 - t5);
 		}
+	}
+
+	private static volatile Boolean directLightAllowed;
+	private static final ThreadLocal<net.minecraft.core.BlockPos.MutableBlockPos> LIGHT_POS =
+			ThreadLocal.withInitial(net.minecraft.core.BlockPos.MutableBlockPos::new);
+
+	private static boolean directLightAllowed() {
+		Boolean allowed = directLightAllowed;
+		if (allowed != null) {
+			return allowed;
+		}
+		boolean ok = true;
+		java.util.Set<IMixinInfo> mixins = MixinsOn.of("net.minecraft.client.renderer.entity.EntityRenderer");
+		if (mixins == null) {
+			ok = false;
+		} else {
+			for (IMixinInfo mixin : mixins) {
+				if ("polarium".equals(MixinsOn.mod(mixin))) {
+					continue;
+				}
+				if (!MixinsOn.hooks(mixin, Set.of("getPackedLightCoords")).isEmpty()) {
+					ok = false;
+					break;
+				}
+			}
+		}
+		directLightAllowed = ok;
+		return ok;
+	}
+
+	@SuppressWarnings({"unchecked", "rawtypes"})
+	private static int packedLight(EntityRenderer<?, ?> renderer, Avatar entity, float partialTicks) {
+		if (directLightAllowed()) {
+			net.minecraft.core.BlockPos.MutableBlockPos pos = LIGHT_POS.get();
+			pos.set(
+					Mth.floor(Mth.lerp(partialTicks, entity.xo, entity.getX())),
+					Mth.floor(Mth.lerp(partialTicks, entity.yo, entity.getY()) + entity.getEyeHeight()),
+					Mth.floor(Mth.lerp(partialTicks, entity.zo, entity.getZ())));
+			com.arcticlauncher.polarium.mixin.EntityRendererLightCoordsAccess access =
+					(com.arcticlauncher.polarium.mixin.EntityRendererLightCoordsAccess) renderer;
+			return net.minecraft.util.LightCoordsUtil.pack(
+					access.polarium$getBlockLightLevel(entity, pos),
+					access.polarium$getSkyLightLevel(entity, pos));
+		}
+		return ((EntityRenderer) renderer).getPackedLightCoords(entity, partialTicks);
 	}
 
 	/** With the timeline: time in bringing up, by part (place, name tags, glow and light, turn and walk, flight and cape, hooks). */

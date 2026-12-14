@@ -409,7 +409,7 @@ final class HumanoidPoses {
 	 * pose) and the arm, as {@code PlayerModel.translateToHand} places it (a
 	 * slim model's arm half a pixel further out).
 	 */
-	static void hand(org.joml.Matrix4f root, float[] values, HumanoidArm arm, boolean slim, org.joml.Matrix4f out) {
+	static void hand(org.joml.Matrix4f root, float[] values, HumanoidArm arm, boolean slim, org.joml.Matrix4f out, org.joml.Quaternionf quat) {
 		int v = (arm == HumanoidArm.LEFT ? LEFT_ARM : RIGHT_ARM) * VALUES;
 		float x = values[v + X];
 		if (slim) {
@@ -420,7 +420,7 @@ final class HumanoidPoses {
 		float yRot = values[v + Y_ROT];
 		float zRot = values[v + Z_ROT];
 		if (xRot != 0.0F || yRot != 0.0F || zRot != 0.0F) {
-			out.rotate(new org.joml.Quaternionf().rotationZYX(zRot, yRot, xRot));
+			out.rotate(quat.rotationZYX(zRot, yRot, xRot));
 		}
 		float xScale = values[v + X_SCALE];
 		float yScale = values[v + Y_SCALE];

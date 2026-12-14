@@ -375,24 +375,45 @@ public final class CrowdTags {
 	 * on the GPU from its player's kept runs; see-through tags back to front.
 	 */
 	/** The see-through tags' order a frame ago (most of this frame's is the same). */
-	private static int @org.jspecify.annotations.Nullable [] lastSeeThroughOrder;
+	private static int[] normalOrder = new int[0];
+	private static int[] seeThroughOrderA = new int[0];
+	private static int[] seeThroughOrderB = new int[0];
+	private static int lastSeeThroughCount;
+	private static GlyphRuns.Run[][] runsScratch = new GlyphRuns.Run[0][];
 
 	public static void draw(Component marker, GpuText gpu, Font font) {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.PREP_TAGS);
 		try {
 			Tags tags = marker == NORMAL ? normal : seeThrough;
 			Font.DisplayMode mode = marker == NORMAL ? Font.DisplayMode.NORMAL : Font.DisplayMode.SEE_THROUGH;
-			int[] order = new int[tags.count];
-			for (int i = 0; i < order.length; i++) {
-				order[i] = i;
-			}
+			int count = tags.count;
+			int[] order;
 			if (mode == Font.DisplayMode.SEE_THROUGH) {
-				CrowdFrame.sortFarToNear(order, order.length, tags.distance, lastSeeThroughOrder, lastSeeThroughOrder == null ? 0
-						: lastSeeThroughOrder.length);
-				lastSeeThroughOrder = order;
+				if (seeThroughOrderA.length < count) {
+					seeThroughOrderA = new int[Math.max(count, seeThroughOrderA.length * 2)];
+				}
+				order = seeThroughOrderA;
+				for (int i = 0; i < count; i++) {
+					order[i] = i;
+				}
+				CrowdFrame.sortFarToNear(order, count, tags.distance, seeThroughOrderB, lastSeeThroughCount);
+				seeThroughOrderA = seeThroughOrderB;
+				seeThroughOrderB = order;
+				lastSeeThroughCount = count;
+			} else {
+				if (normalOrder.length < count) {
+					normalOrder = new int[Math.max(count, normalOrder.length * 2)];
+				}
+				order = normalOrder;
+				for (int i = 0; i < count; i++) {
+					order[i] = i;
+				}
 			}
-			int count = order.length;
-			GlyphRuns.Run[][] runs = new GlyphRuns.Run[count][];
+			if (runsScratch.length < count) {
+				runsScratch = new GlyphRuns.Run[Math.max(count, runsScratch.length * 2)][];
+			}
+			GlyphRuns.Run[][] runs = runsScratch;
+			Arrays.fill(runs, 0, count, null);
 			// Kept runs looked up on the helper threads while the rest is checked (most tags, every frame after their
 			// first); new ones laid out on this thread (fonts aren't safe on several).
 			GpuText.RunSource source = new GpuText.RunSource() {

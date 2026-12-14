@@ -326,6 +326,8 @@ public final class Crowd {
 	private static final boolean BULK = !"false".equals(System.getProperty("polarium.crowdBulk"));
 	/** Below this many entities taking them in bulk isn't worth it. */
 	private static final int BULK_MIN = 64;
+	private static boolean[] bulkTake = new boolean[0];
+	private static int[] bulkWhich = new int[0];
 
 	/**
 	 * Before the game submits the level's entities one by one: the crowd
@@ -344,7 +346,10 @@ public final class Crowd {
 		PoseStack.Pose entry = poseStack.last();
 		try {
 			long frame = CrowdFrame.frame;
-			boolean[] take = new boolean[count];
+			if (bulkTake.length < count) {
+				bulkTake = new boolean[Math.max(count, bulkTake.length * 2)];
+			}
+			boolean[] take = bulkTake;
 			// Mostly worked out while the states were made (precheck); the rest here, on the helpers.
 			boolean rest = false;
 			for (int i = 0; i < count; i++) {
@@ -374,7 +379,10 @@ public final class Crowd {
 			if (taken == 0) {
 				return;
 			}
-			int[] which = new int[taken];
+			if (bulkWhich.length < taken) {
+				bulkWhich = new int[Math.max(taken, bulkWhich.length * 2)];
+			}
+			int[] which = bulkWhich;
 			for (int i = 0, k = 0; i < count; i++) {
 				if (take[i]) {
 					which[k++] = i;

@@ -126,8 +126,56 @@ final class CrowdFrame {
 		entityMemberCount[e] = recipe.models.size() + recipe.items.size();
 	}
 
+	private static volatile Boolean directRootAllowed;
+
+	private static boolean directRootAllowed() {
+		Boolean allowed = directRootAllowed;
+		if (allowed != null) {
+			return allowed;
+		}
+		boolean ok = !"false".equals(System.getProperty("polarium.fastRoot"))
+				&& !otherModHooks("net.minecraft.client.renderer.entity.LivingEntityRenderer", "setupRotations", "scale", "isShaking")
+				&& !otherModHooks("net.minecraft.client.renderer.entity.player.AvatarRenderer", "setupRotations", "scale");
+		directRootAllowed = ok;
+		return ok;
+	}
+
+	private static boolean otherModHooks(String target, String... methods) {
+		java.util.Set<org.spongepowered.asm.mixin.extensibility.IMixinInfo> mixins = com.arcticlauncher.polarium.MixinsOn.of(target);
+		if (mixins == null) {
+			return true;
+		}
+		java.util.Set<String> watched = java.util.Set.of(methods);
+		for (org.spongepowered.asm.mixin.extensibility.IMixinInfo mixin : mixins) {
+			if ("polarium".equals(com.arcticlauncher.polarium.MixinsOn.mod(mixin))) {
+				continue;
+			}
+			if (!com.arcticlauncher.polarium.MixinsOn.hooks(mixin, watched).isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** The model's root, as {@link LivingEntityRenderer#submit} works it out, from the pose the entity was submitted at. */
 	static Matrix4f root(LivingEntityRenderer<?, ?, ?> renderer, AvatarRenderState state, Matrix4f pose, PoseStack scratch) {
+		return root(renderer, state, pose, scratch, null);
+	}
+
+	private static Matrix4f root(LivingEntityRenderer<?, ?, ?> renderer, AvatarRenderState state, Matrix4f pose, PoseStack scratch,
+			@Nullable Matrix4f out) {
+		if (out != null && directRootAllowed()
+				&& renderer.getClass() == net.minecraft.client.renderer.entity.player.AvatarRenderer.class
+				&& !state.isFallFlying && state.swimAmount <= 0.0F && state.deathTime <= 0.0F
+				&& !state.isAutoSpinAttack && !state.isUpsideDown && !state.isFullyFrozen
+				&& !state.hasPose(net.minecraft.world.entity.Pose.SLEEPING)) {
+			float scale = state.scale;
+			return out.set(pose)
+					.scale(scale, scale, scale)
+					.rotateY((180.0F - state.bodyRot) * (float) (Math.PI / 180.0))
+					.scale(-0.9375F, -0.9375F, 0.9375F)
+					.translate(0.0F, -1.501F, 0.0F);
+		}
 		LivingEntityRendererAccess access = (LivingEntityRendererAccess) renderer;
 		scratch.last().setIdentity();
 		scratch.last().pose().set(pose);
@@ -140,22 +188,37 @@ final class CrowdFrame {
 		return scratch.last().pose();
 	}
 
-	/** One part of the players' groups: the groups it saw, and its members of each, in order. */
+	/** One part of the players' groups: pooled across frames so IntArrayLists and backing arrays are reused. */
 	private static final class Part {
 		final List<Object> groups = new ArrayList<>();
 		final List<IntArrayList> members = new ArrayList<>();
 		final FloatList farthest = new FloatList();
 		final IntArrayList farthestEntity = new IntArrayList();
+		int groupCount;
+
+		void reset() {
+			for (int i = 0; i < groupCount; i++) {
+				groups.set(i, null);
+				members.get(i).clear();
+			}
+			groupCount = 0;
+			farthest.clear();
+			farthestEntity.clear();
+		}
 
 		void add(Object group, int member, float distance, int entity) {
-			int g = groups.size() - 1;
+			int g = groupCount - 1;
 			while (g >= 0 && groups.get(g) != group) {
 				g--;
 			}
 			if (g < 0) {
-				g = groups.size();
-				groups.add(group);
-				members.add(new IntArrayList());
+				g = groupCount++;
+				if (g < groups.size()) {
+					groups.set(g, group);
+				} else {
+					groups.add(group);
+					members.add(new IntArrayList());
+				}
 				farthest.add(-1);
 				farthestEntity.add(entity);
 			}
@@ -167,10 +230,30 @@ final class CrowdFrame {
 		}
 	}
 
+	private static Part[] partPool = new Part[0];
+
+	private static Part[] partsPool(int count) {
+		if (partPool.length < count) {
+			int old = partPool.length;
+			partPool = Arrays.copyOf(partPool, count);
+			for (int i = old; i < count; i++) {
+				partPool[i] = new Part();
+			}
+		}
+		for (int i = 0; i < count; i++) {
+			partPool[i].reset();
+		}
+		return partPool;
+	}
+
 	/** A tiny growable float list. */
 	private static final class FloatList {
 		private float[] values = new float[8];
 		private int size;
+
+		void clear() {
+			size = 0;
+		}
 
 		void add(float value) {
 			if (size == values.length) {
@@ -194,6 +277,7 @@ final class CrowdFrame {
 		final Matrix4f root = new Matrix4f();
 		final Matrix4f item = new Matrix4f();
 		final Matrix4f tag = new Matrix4f();
+		final org.joml.Quaternionf quat = new org.joml.Quaternionf();
 		final PoseStack hand = new PoseStack();
 		final List<Matrix4f> stack = new ArrayList<>();
 		float[] parts = new float[PartPoses.VALUES_PER_PART * 64];
@@ -222,24 +306,25 @@ final class CrowdFrame {
 		memberCount = total;
 		CrowdTags.layOut(count);
 		int parts = count < PARALLEL_MIN ? 1 : Workers.PARTS;
-		Part[] work = new Part[parts];
-		List<Runnable> jobs = new ArrayList<>(parts);
-		for (int p = 0; p < parts; p++) {
-			int from = count * p / parts;
-			int to = count * (p + 1) / parts;
-			Part part = work[p] = new Part();
-			jobs.add(() -> place(from, to, part));
-		}
+		Part[] work = partsPool(parts);
 		if (parts == 1) {
-			jobs.get(0).run();
+			place(0, count, work[0]);
 		} else {
+			List<Runnable> jobs = new ArrayList<>(parts);
+			for (int p = 0; p < parts; p++) {
+				int from = count * p / parts;
+				int to = count * (p + 1) / parts;
+				Part part = work[p];
+				jobs.add(() -> place(from, to, part));
+			}
 			Workers.runAll(jobs);
 		}
 		CrowdTags.finish();
 		reportAnimation();
 		// The groups, their members in the players' order.
-		for (Part part : work) {
-			for (int g = 0; g < part.groups.size(); g++) {
+		for (int p = 0; p < parts; p++) {
+			Part part = work[p];
+			for (int g = 0; g < part.groupCount; g++) {
 				Object key = part.groups.get(g);
 				IntArrayList members = part.members.get(g);
 				float far = part.farthest.get(g);
@@ -280,7 +365,7 @@ final class CrowdFrame {
 			CrowdRecipe recipe = entityRecipe[e];
 			AvatarRenderState state = entityState[e];
 			Matrix4f pose = scratch.entity.set(entityPose, e * 16);
-			Matrix4f root = root(recipe.renderer, state, pose, scratch.pose);
+			Matrix4f root = root(recipe.renderer, state, pose, scratch.pose, scratch.root);
 			root.get(entityRoot, e * 16);
 			float distance = root.m30() * root.m30() + root.m31() * root.m31() + root.m32() * root.m32();
 			// Buckets that share batches (skins in the atlas) go in as one group: one submit for all of them.
@@ -708,7 +793,7 @@ final class CrowdFrame {
 						((ArmedModel) anchor.model).translateToHand(state, entry.arm, scratch.hand);
 						pose = scratch.item.set(scratch.hand.last().pose()).mul(entry.local);
 					} else {
-						HumanoidPoses.hand(root, scratch.anchorSkeleton, entry.arm, anchorSlim, scratch.item);
+						HumanoidPoses.hand(root, scratch.anchorSkeleton, entry.arm, anchorSlim, scratch.item, scratch.quat);
 						pose = scratch.item.mul(entry.local);
 					}
 					int entryLight = entry.lightFromState ? light : entry.light;

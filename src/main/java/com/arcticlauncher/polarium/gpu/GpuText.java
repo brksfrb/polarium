@@ -194,44 +194,79 @@ public final class GpuText implements GpuFeature {
 		GlyphRuns.Run[] layOut(int k);
 	}
 
+	private boolean[] bulkReady = new boolean[0];
+
+	private static int indexOfType(RenderType[] types, int len, RenderType target) {
+		for (int i = 0; i < len; i++) {
+			if (types[i] == target) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
 	public void captureMany(int count, GlyphRuns.Run[][] runs, int[] order, float[] poses, int[] lights, RunSource source) {
 		List<Batch> group = current;
 		if (!ENABLED || group == null || GpuBatches.disabled() || count == 0) {
 			return;
 		}
 		try {
-			// Each run's batch, by a small number per render type (several glyph pages, the background).
-			Map<RenderType, Integer> typeIndex = new IdentityHashMap<>();
-			List<Batch> batches = new ArrayList<>();
-			// The types earlier crowds used: known up front, so the check below can run on the helpers.
+			// Small flat array of render types (typically 2-3: glyph pages + background) for fast == scans on helpers.
+			int knownTypes = BULK_TYPES.size();
+			RenderType[] typeList = new RenderType[Math.max(4, knownTypes + 4)];
+			Batch[] batchArr = new Batch[typeList.length];
+			int typeCount = 0;
 			for (RenderType type : BULK_TYPES.keySet()) {
-				typeIndex.put(type, batches.size());
-				batches.add(batchFor(group, type));
+				typeList[typeCount] = type;
+				batchArr[typeCount] = batchFor(group, type);
+				typeCount++;
 			}
-			boolean[] ready = new boolean[count];
+			if (bulkReady.length < count) {
+				bulkReady = new boolean[Math.max(count, bulkReady.length * 2)];
+			}
+			boolean[] ready = bulkReady;
 			int parts = count < BULK_PARALLEL_MIN ? 1 : com.arcticlauncher.polarium.Workers.PARTS;
-			int knownTypes = batches.size();
-			// 1. Each tag's kept runs, whether everything is in place already (most, every frame after the
-			// first), and per part how many tags and runs per batch: in one pass on the helpers.
-			int[][] perBatch = new int[parts][knownTypes];
+			int initialTypes = typeCount;
+			RenderType[] initialTypeList = typeList;
+			int gen = poolGeneration;
+			// 1. Each tag's kept runs, whether everything is in place already, and counts per part.
+			int[][] perBatch = new int[parts][initialTypes];
 			int[] tagsIn = new int[parts];
-			int[][] longest = new int[parts][knownTypes];
+			int[][] longest = new int[parts][initialTypes];
 			runParts(parts, count, (from, to) -> {
 				int part = partOf(from, count, parts);
+				int[] pb = perBatch[part];
+				int[] lg = longest[part];
+				int tIn = 0;
 				for (int i = from; i < to; i++) {
-					if (runs[i] == null) {
-						runs[i] = source.kept(i);
+					GlyphRuns.Run[] r = runs[i];
+					if (r == null) {
+						r = source.kept(i);
+						runs[i] = r;
 					}
-					ready[i] = runs[i] != null && placedAndKnown(runs[i], typeIndex);
-					if (ready[i]) {
-						tagsIn[part]++;
-						for (GlyphRuns.Run run : runs[i]) {
-							int b = typeIndex.get(run.type());
-							perBatch[part][b]++;
-							longest[part][b] = Math.max(longest[part][b], run.vertexCount());
+					boolean ok = r != null;
+					if (ok) {
+						for (GlyphRuns.Run run : r) {
+							if (run.poolGeneration != gen || run.poolStart < 0 || indexOfType(initialTypeList, initialTypes, run.type()) < 0) {
+								ok = false;
+								break;
+							}
+						}
+					}
+					ready[i] = ok;
+					if (ok) {
+						tIn++;
+						for (GlyphRuns.Run run : r) {
+							int b = indexOfType(initialTypeList, initialTypes, run.type());
+							pb[b]++;
+							int vc = run.vertexCount();
+							if (vc > lg[b]) {
+								lg[b] = vc;
+							}
 						}
 					}
 				}
+				tagsIn[part] = tIn;
 			});
 			// 2. The rest, here: lay out new texts, place their runs, set up their batches.
 			boolean more = false;
@@ -253,44 +288,56 @@ public final class GpuText implements GpuFeature {
 					continue;
 				}
 				for (GlyphRuns.Run run : runs[i]) {
-					typeIndex.computeIfAbsent(run.type(), type -> {
-						BULK_TYPES.put(type, Boolean.TRUE);
-						batches.add(batchFor(group, type));
-						return batches.size() - 1;
-					});
+					RenderType rt = run.type();
+					if (indexOfType(typeList, typeCount, rt) < 0) {
+						BULK_TYPES.put(rt, Boolean.TRUE);
+						if (typeCount == typeList.length) {
+							typeList = Arrays.copyOf(typeList, typeList.length * 2);
+							batchArr = Arrays.copyOf(batchArr, batchArr.length * 2);
+						}
+						typeList[typeCount] = rt;
+						batchArr[typeCount] = batchFor(group, rt);
+						typeCount++;
+					}
 				}
 				ready[i] = true;
 				more = true;
 			}
-			int types = batches.size();
+			int types = typeCount;
 			if (types == 0) {
 				return;
 			}
+			RenderType[] finalTypes = typeList;
 			int[][] perBatchFinal = perBatch;
 			int[][] longestFinal = longest;
 			if (more) {
-				// 3. Some made ready here (or new batches): count again, all of them.
 				java.util.Arrays.fill(tagsIn, 0);
 				int[][] counted = new int[parts][types];
 				int[][] longestCounted = new int[parts][types];
 				runParts(parts, count, (from, to) -> {
 					int part = partOf(from, count, parts);
+					int[] pb = counted[part];
+					int[] lg = longestCounted[part];
+					int tIn = 0;
 					for (int i = from; i < to; i++) {
 						if (!ready[i]) {
 							continue;
 						}
-						tagsIn[part]++;
+						tIn++;
 						for (GlyphRuns.Run run : runs[i]) {
-							int b = typeIndex.get(run.type());
-							counted[part][b]++;
-							longestCounted[part][b] = Math.max(longestCounted[part][b], run.vertexCount());
+							int b = indexOfType(finalTypes, types, run.type());
+							pb[b]++;
+							int vc = run.vertexCount();
+							if (vc > lg[b]) {
+								lg[b] = vc;
+							}
 						}
 					}
+					tagsIn[part] = tIn;
 				});
 				perBatchFinal = counted;
 				longestFinal = longestCounted;
 			}
-			// 4. Room for all of it; each part's place in it.
 			int firstTag = tags.texels() / TEXELS_PER_TAG;
 			int totalTags = 0;
 			int[] tagAt = new int[parts];
@@ -300,8 +347,9 @@ public final class GpuText implements GpuFeature {
 			}
 			tags.reserve(totalTags * TEXELS_PER_TAG);
 			int[][] itemAt = new int[parts][types];
+			int[][] batchItems = new int[types][];
 			for (int b = 0; b < types; b++) {
-				Batch batch = batches.get(b);
+				Batch batch = batchArr[b];
 				int at = batch.count;
 				for (int p = 0; p < parts; p++) {
 					itemAt[p][b] = at;
@@ -312,22 +360,21 @@ public final class GpuText implements GpuFeature {
 					batch.items = Arrays.copyOf(batch.items, Math.max(batch.items.length * 2, at * 3));
 				}
 				batch.count = at;
+				batchItems[b] = batch.items;
 			}
-			// Batches set up for a type no tag used this time aren't drawn.
 			group.removeIf(batch -> batch.count == 0);
-			// 5. Write it all.
 			float[] tagData = tags.array();
 			runParts(parts, count, (from, to) -> {
 				int part = partOf(from, count, parts);
 				int tag = tagAt[part];
-				int[] next = itemAt[part].clone();
+				int[] next = itemAt[part];
 				for (int i = from; i < to; i++) {
 					if (!ready[i]) {
 						continue;
 					}
 					int o = tag * TEXELS_PER_TAG * 4;
-					int pose = order[i] * 16;
-					// Rows of the pose (column-major: m00 m01 m02 m03 / m10 ...).
+					int ord = order[i];
+					int pose = ord * 16;
 					tagData[o] = poses[pose];
 					tagData[o + 1] = poses[pose + 4];
 					tagData[o + 2] = poses[pose + 8];
@@ -340,14 +387,14 @@ public final class GpuText implements GpuFeature {
 					tagData[o + 9] = poses[pose + 6];
 					tagData[o + 10] = poses[pose + 10];
 					tagData[o + 11] = poses[pose + 14];
-					int light = lights[order[i]];
+					int light = lights[ord];
 					tagData[o + 12] = light & 0xFFFF;
 					tagData[o + 13] = (light >>> 16) & 0xFFFF;
 					tagData[o + 14] = 0;
 					tagData[o + 15] = 0;
 					for (GlyphRuns.Run run : runs[i]) {
-						int b = typeIndex.get(run.type());
-						int[] items = batches.get(b).items;
+						int b = indexOfType(finalTypes, types, run.type());
+						int[] items = batchItems[b];
 						int at = next[b]++ * 3;
 						items[at] = run.poolStart;
 						items[at + 1] = run.vertexCount();
