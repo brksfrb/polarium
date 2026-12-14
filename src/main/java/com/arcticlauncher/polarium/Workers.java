@@ -37,11 +37,11 @@ public final class Workers {
 	public static final int PARTS = (HELPERS + 1) * 4;
 	/** Scale default spin-watch time to CPU count so low-end 2-4 core machines don't burn CPU & starve render/GL threads. */
 	private static final int CPUS = Runtime.getRuntime().availableProcessors();
-	private static final long DEFAULT_WATCH_MICROS = CPUS <= 4 ? 25L : CPUS <= 8 ? 75L : 150L;
-	/** How long a helper watches for the next batch before sleeping (-Dpolarium.helperWatchMicros). */
+	private static final long DEFAULT_WATCH_MICROS = CPUS <= 4 ? 100L : CPUS <= 8 ? 120L : 150L;
+	/** How long a helper watches for the next batch within a frame before sleeping (-Dpolarium.helperWatchMicros). */
 	private static final long WATCH_NANOS = Long.getLong("polarium.helperWatchMicros", DEFAULT_WATCH_MICROS) * 1000L;
 	/** How long the render thread watches for the last jobs to finish before sleeping. */
-	private static final long CALLER_WATCH_NANOS = CPUS <= 4 ? 10_000L : 50_000L;
+	private static final long CALLER_WATCH_NANOS = 50_000L;
 
 	/**
 	 * Entities per helper taking part: with fewer entities a batch is short,

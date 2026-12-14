@@ -52,6 +52,9 @@ abstract class LevelExtractorMixin {
 	@Shadow
 	private ClientLevel level;
 
+	@org.spongepowered.asm.mixin.Unique
+	private final List<Entity> polarium$entities = new ArrayList<>();
+
 	//#if MC >= 26.3
 	@Shadow
 	public abstract boolean isEntityVisible(Entity entity, Frustum frustum, double camX, double camY, double camZ, float partialTicks,
@@ -77,7 +80,8 @@ abstract class LevelExtractorMixin {
 		TickRateManager tickRateManager = this.minecraft.level.tickRateManager();
 		Entity.setViewScale(
 				Mth.clamp(this.minecraft.options.getEffectiveRenderDistance() / 8.0, 1.0, 2.5) * this.minecraft.options.entityDistanceScaling().get());
-		List<Entity> all = new ArrayList<>();
+		List<Entity> all = this.polarium$entities;
+		all.clear();
 		for (Entity entity : this.level.entitiesForRendering()) {
 			all.add(entity);
 		}

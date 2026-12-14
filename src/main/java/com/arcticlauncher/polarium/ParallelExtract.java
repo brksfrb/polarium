@@ -148,10 +148,12 @@ public final class ParallelExtract {
 	}
 
 	/** {@link #extractLevel} at work: everything needed to finish it. */
-	private record Level(Workers.Started work, List<Entity> entities, boolean[] untrusted, EntityRenderState[] states,
+	private record Level(Workers.Started work, List<Entity> entities, int count, boolean[] untrusted, EntityRenderState[] states,
 			EntityRenderDispatcher dispatcher, Visibility test, Shown shown, Partial partial, Extractor extractor, List<EntityRenderState> output) {}
 
 	private static Level level;
+	private static boolean[] levelUntrusted = new boolean[0];
+	private static EntityRenderState[] levelStates = new EntityRenderState[0];
 
 	/**
 	 * The level's entities' render states, added to {@code output} in the
@@ -165,11 +167,18 @@ public final class ParallelExtract {
 			Extractor extractor, List<EntityRenderState> output) {
 		finish();
 		int count = entities.size();
-		boolean[] untrusted = new boolean[count];
-		EntityRenderState[] states = new EntityRenderState[count];
+		if (levelUntrusted.length < count) {
+			int cap = Math.max(count, levelUntrusted.length * 2);
+			levelUntrusted = new boolean[cap];
+			levelStates = new EntityRenderState[cap];
+		}
+		boolean[] untrusted = levelUntrusted;
+		EntityRenderState[] states = levelStates;
+		java.util.Arrays.fill(untrusted, 0, count, false);
+		java.util.Arrays.fill(states, 0, count, null);
 		if (count < PARALLEL_MIN) {
-			java.util.Arrays.fill(untrusted, true);
-			level = new Level(null, entities, untrusted, states, dispatcher, test, shown, partial, extractor, output);
+			java.util.Arrays.fill(untrusted, 0, count, true);
+			level = new Level(null, entities, count, untrusted, states, dispatcher, test, shown, partial, extractor, output);
 			finish();
 			return;
 		}
@@ -226,7 +235,7 @@ public final class ParallelExtract {
 				}
 			});
 		}
-		level = new Level(Workers.start(jobs), entities, untrusted, states, dispatcher, test, shown, partial, extractor, output);
+		level = new Level(Workers.start(jobs), entities, count, untrusted, states, dispatcher, test, shown, partial, extractor, output);
 	}
 
 	/** As the game does for an entity it shows: one in its first tick has no previous position yet. */
@@ -245,27 +254,29 @@ public final class ParallelExtract {
 			return;
 		}
 		level = null;
+		int count = work.count;
 		boolean[] untrusted = work.untrusted;
+		EntityRenderState[] states = work.states;
 		if (work.work != null) {
 			try {
 				Workers.join(work.work);
 			} catch (RuntimeException | Error e) {
 				enabled = false;
 				LOG.error("Polarium: making entity render states on several threads failed; back to one thread from now on", e);
-				java.util.Arrays.fill(work.states, null);
-				java.util.Arrays.fill(untrusted, true);
+				java.util.Arrays.fill(states, 0, count, null);
+				java.util.Arrays.fill(untrusted, 0, count, true);
 			}
 		}
 		KeptStates.inLevel(true);
 		try {
-			for (int i = 0; i < untrusted.length; i++) {
+			for (int i = 0; i < count; i++) {
 				if (untrusted[i]) {
 					Entity entity = work.entities.get(i);
 					if (Timeline.ON) {
 						VISIBLE_CALLS[2]++;
 					}
 					if (work.test.visible(entity) && work.shown.shown(entity)) {
-						work.states[i] = made(entity, work.partial, work.extractor);
+						states[i] = made(entity, work.partial, work.extractor);
 					}
 				}
 			}
@@ -273,10 +284,12 @@ public final class ParallelExtract {
 			KeptStates.inLevel(false);
 		}
 		int drawn = 0;
-		for (EntityRenderState state : work.states) {
+		for (int i = 0; i < count; i++) {
+			EntityRenderState state = states[i];
 			if (state != null) {
 				work.output.add(state);
 				drawn++;
+				states[i] = null;
 			}
 		}
 		lastDrawn = drawn;

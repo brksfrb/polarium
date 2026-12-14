@@ -371,8 +371,8 @@ public final class Crowd {
 				});
 			}
 			int taken = 0;
-			for (boolean t : take) {
-				if (t) {
+			for (int i = 0; i < count; i++) {
+				if (take[i]) {
 					taken++;
 				}
 			}
