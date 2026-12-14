@@ -17,96 +17,115 @@ import org.jspecify.annotations.Nullable;
  * hand + inventory) instead of stalling the render thread mid-frame.
  */
 final class FrameFences {
+	/** Abstraction over {@link GpuFence} so unit tests run across MC 26.2 and 26.3+. */
+	interface Fence {
+		boolean awaitCompletion(long timeoutNanos);
+
+		void close();
+	}
+
 	/** Off with -Dpolarium.fences=false (to compare). */
 	private static final boolean ON = !"false".equals(System.getProperty("polarium.fences"));
 	private final int baseSlots;
-	private final @Nullable GpuFence[] fences;
-	private final Supplier<GpuFence> factory;
+	private final @Nullable Fence[] fences;
+	private final Supplier<Fence> factory;
 	private int cursor;
 
 	FrameFences(int baseSlots, int maxSlots) {
-		this(baseSlots, maxSlots, () -> RenderSystem.getDevice().createCommandEncoder().createFence());
+		this(baseSlots, maxSlots, () -> {
+			GpuFence fence = RenderSystem.getDevice().createCommandEncoder().createFence();
+			return new Fence() {
+				@Override
+				public boolean awaitCompletion(long timeoutNanos) {
+					return fence.awaitCompletion(timeoutNanos);
+				}
+
+				@Override
+				public void close() {
+					fence.close();
+				}
+			};
+		});
 	}
 
-	FrameFences(int baseSlots, int maxSlots, Supplier<GpuFence> factory) {
-		if (baseSlots < 1 || maxSlots < baseSlots) {
-			throw new IllegalArgumentException("invalid ring sizes: " + baseSlots + "/" + maxSlots);
-		}
+	FrameFences(int baseSlots, int maxSlots, Supplier<Fence> factory) {
 		this.baseSlots = baseSlots;
-		this.fences = new GpuFence[maxSlots];
+		this.fences = new Fence[maxSlots];
 		this.factory = factory;
 	}
 
-	/**
-	 * Pick a buffer slot without blocking the CPU on the GPU.
-	 *
-	 * @return {@code >= 0}: slot index whose buffers are safe to reuse immediately;
-	 *         {@code < 0}: {@code ~slot} when every slot is still in flight on the GPU,
-	 *         telling the caller to replace that slot's buffers instead of stalling.
-	 */
-	int acquire() {
-		if (!ON) {
-			int s = cursor;
-			cursor = (cursor + 1) % baseSlots;
-			return s;
-		}
-		// 1. Check the base ring round-robin: in steady 1-pass/frame rendering this hits
-		//    a slot from >= 3 submits ago and completes in pure Java with zero GL calls.
-		for (int i = 0; i < baseSlots; i++) {
-			int s = (cursor + i) % baseSlots;
-			if (tryClaim(s)) {
-				cursor = (s + 1) % baseSlots;
-				return s;
-			}
-		}
-		// 2. Multi-pass frame (e.g. world + hand + inventory): lazily use a spill slot.
-		for (int s = baseSlots; s < fences.length; s++) {
-			if (tryClaim(s)) {
-				return s;
-			}
-		}
-		// 3. Every slot is still in flight: orphan the oldest base slot rather than
-		//    stalling the render thread on glClientWaitSync.
-		int s = cursor;
-		cursor = (s + 1) % baseSlots;
-		if (fences[s] != null) {
-			fences[s].close();
-			fences[s] = null;
-		}
-		return ~s;
+	int maxSlots() {
+		return fences.length;
 	}
 
-	private boolean tryClaim(int slot) {
-		GpuFence fence = fences[slot];
+	/**
+	 * Pick a slot that is ready to write without blocking the render thread.
+	 *
+	 * @return {@code >= 0} for a ready slot (either never used or its fence
+	 *         signaled), or {@code ~slot} (negative) when all slots are still
+	 *         in flight so the caller should orphan/reallocate {@code slot}
+	 *         rather than stalling the CPU on the GPU.
+	 */
+	int acquire() {
+		int n = fences.length;
+		int base = Math.min(baseSlots, n);
+		// Prefer the base ring in round-robin order when a slot is free or already completed.
+		for (int i = 0; i < base; i++) {
+			int slot = (cursor + i) % base;
+			if (tryRelease(slot)) {
+				cursor = (slot + 1) % base;
+				return slot;
+			}
+		}
+		// Base ring is busy (e.g. multi-pass frame): spill lazily into extra slots.
+		for (int slot = base; slot < n; slot++) {
+			if (tryRelease(slot)) {
+				return slot;
+			}
+		}
+		// All slots still in flight: caller should orphan the oldest base slot instead of stalling.
+		int slot = cursor;
+		cursor = (slot + 1) % base;
+		Fence old = fences[slot];
+		if (old != null) {
+			old.close();
+			fences[slot] = null;
+		}
+		return ~slot;
+	}
+
+	private boolean tryRelease(int slot) {
+		Fence fence = fences[slot];
 		if (fence == null) {
 			return true;
 		}
-		boolean done;
-		try {
-			done = fence.awaitCompletion(0L);
-		} catch (IllegalStateException e) {
-			done = false;
-		}
-		if (done) {
+		if (fence.awaitCompletion(0L)) {
 			fence.close();
 			fences[slot] = null;
+			return true;
 		}
-		return done;
+		return false;
 	}
 
-	/** After this pass's draws from {@code slot} were sent to the GPU. */
+	/** Mark {@code slot}'s draws in flight; call after the render pass closes. */
 	void mark(int slot) {
-		if (!ON || slot < 0 || slot >= fences.length) {
+		if (!ON) {
 			return;
 		}
-		if (fences[slot] != null) {
-			fences[slot].close();
+		Fence previous = fences[slot];
+		if (previous != null) {
+			previous.close();
 		}
-		try {
-			fences[slot] = factory.get();
-		} catch (IllegalStateException e) {
-			// A render pass is still open: leave unmarked; next acquire treats it cleanly.
-			fences[slot] = null;
+		fences[slot] = factory.get();
+	}
+
+	/** Close every pending fence (called when the buffers are freed). */
+	void close() {
+		for (int i = 0; i < fences.length; i++) {
+			if (fences[i] != null) {
+				fences[i].close();
+				fences[i] = null;
+			}
 		}
 	}
 }

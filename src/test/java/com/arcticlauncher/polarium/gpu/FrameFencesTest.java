@@ -3,13 +3,12 @@ package com.arcticlauncher.polarium.gpu;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.mojang.blaze3d.buffers.GpuFence;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class FrameFencesTest {
-	static final class FakeFence implements GpuFence {
+	static final class FakeFence implements FrameFences.Fence {
 		boolean done;
 		boolean closed;
 		long lastTimeout = -1;

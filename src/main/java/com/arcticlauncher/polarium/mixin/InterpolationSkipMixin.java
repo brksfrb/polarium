@@ -1,3 +1,4 @@
+//#if MC < 26.3
 package com.arcticlauncher.polarium.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -40,3 +41,5 @@ abstract class InterpolationSkipMixin {
 		return prev;
 	}
 }
+
+//#endif
