@@ -13,8 +13,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
+//#if MC >= 26.4
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
+//#else
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
@@ -107,6 +112,15 @@ public final class MapAtlas {
 		}
 		try {
 			releaseClosed();
+			//#if MC >= 26.4
+			// The map's NativeImage is temporary. Copy from the game's uploaded texture.
+			var source = Minecraft.getInstance().getTextureManager().getTexture(map);
+			GpuTexture pixels = source.textureView().texture();
+			if (pixels.getWidth(0) != PICTURE || pixels.getHeight(0) != PICTURE || (pixels.usage() & GpuTexture.USAGE_COPY_SRC) == 0) {
+				return null;
+			}
+			GpuSampler sampler = source.sampler();
+			//#else
 			AbstractTexture source = Minecraft.getInstance().getTextureManager().getTexture(map);
 			if (!(source instanceof DynamicTexture dynamic)) {
 				return null;
@@ -115,17 +129,23 @@ public final class MapAtlas {
 			if (pixels == null || pixels.getWidth() != PICTURE || pixels.getHeight() != PICTURE) {
 				return null;
 			}
+			GpuSampler sampler = dynamic.getSampler();
+			//#endif
 			Cell cell = CELLS.get(map);
 			boolean fresh = cell == null;
 			if (fresh) {
-				cell = allocate(dynamic.getSampler());
+				cell = allocate(sampler);
 				if (cell == null) {
 					return null;
 				}
 				CELLS.put(map, cell);
 			}
 			if (fresh | CHANGED.remove(map)) {
+				//#if MC >= 26.4
+				RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(pixels, cell.page.texture, 0, cell.x, cell.y, 0, 0, PICTURE, PICTURE);
+				//#else
 				RenderSystem.getDevice().createCommandEncoder().writeToTexture(cell.page.texture, pixels, 0, 0, cell.x, cell.y);
+				//#endif
 			}
 			return cell.place;
 		} catch (RuntimeException e) {
@@ -167,12 +187,18 @@ public final class MapAtlas {
 		Identifier id = Identifier.fromNamespaceAndPath("polarium", "map_atlas_" + PAGES.size());
 		GpuTexture texture = RenderSystem.getDevice().createTexture(() -> "Polarium map atlas " + id, GpuTexture.USAGE_COPY_DST
 				| GpuTexture.USAGE_TEXTURE_BINDING, GpuFormat.RGBA8_UNORM, PAGE_SIZE, PAGE_SIZE, 1, 1);
+		//#if MC >= 26.4
+		var resources = new TextureResources(texture, RenderSystem.getDevice().createTextureView(texture), sampler);
+		Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(resources));
+		//#else
 		Minecraft.getInstance().getTextureManager().register(id, new MapAtlasTexture(texture, sampler));
+		//#endif
 		Page page = new Page(id, texture);
 		PAGES.add(page);
 		return page;
 	}
 
+	//#if MC < 26.4
 	/** An atlas page as the game's texture manager knows textures. */
 	private static final class MapAtlasTexture extends AbstractTexture {
 		MapAtlasTexture(GpuTexture texture, GpuSampler sampler) {
@@ -181,5 +207,6 @@ public final class MapAtlas {
 			this.sampler = sampler;
 		}
 	}
+	//#endif
 }
 //#endif

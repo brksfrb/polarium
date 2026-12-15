@@ -183,12 +183,17 @@ final class SkinAtlas {
 	/** The biggest atlas this GPU takes (asked once). */
 	private int maxSize() {
 		if (maxSize < 0) {
+			//#if MC >= 26.4
+			int gpu = RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSizeForFormat(GpuFormat.RGBA8_UNORM);
+			//#else
 			int gpu = glMaxTextureSize();
+			//#endif
 			maxSize = Math.max(FIRST_SIZE, Math.min(MAX_SIZE, Integer.highestOneBit(Math.max(gpu, 1))));
 		}
 		return maxSize;
 	}
 
+	//#if MC < 26.4
 	/** GL_MAX_TEXTURE_SIZE, or the atlas is given up when this thread has no OpenGL context (Vulkan). */
 	private int glMaxTextureSize() {
 		String backend = RenderSystem.getDevice().getDeviceInfo().backendName();
@@ -210,6 +215,7 @@ final class SkinAtlas {
 		}
 		return org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL11C.GL_MAX_TEXTURE_SIZE);
 	}
+	//#endif
 
 	/**
 	 * A texture twice as wide and tall (or the first one), with the old one
@@ -254,9 +260,7 @@ final class SkinAtlas {
 
 	/**
 	 * The source into its cell, with a one-pixel border repeating its outer
-	 * pixels. Copied with OpenGL's glCopyImageSubData, an exact pixel copy:
-	 * the game's own texture copy only works into a texture's corner (it
-	 * passes the size where the far corner belongs).
+	 * pixels.
 	 */
 	private void copyIn(GpuTexture source, int cell) {
 		int x = cellX[cell];
@@ -275,6 +279,11 @@ final class SkinAtlas {
 	}
 
 	private static void copy(GpuTexture source, GpuTexture target, int sx, int sy, int dx, int dy, int width, int height) {
+		//#if MC >= 26.4
+		// RenderPearl now handles nonzero destinations correctly. Destination offsets come first.
+		RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(source, target, 0, dx, dy, sx, sy, width, height);
+		//#else
+		// Older versions pass the size where the far corner belongs, so copy directly with OpenGL.
 		org.lwjgl.opengl.GLCapabilities caps = org.lwjgl.opengl.GL.getCapabilities();
 		if (!(source instanceof com.mojang.blaze3d.opengl.GlTexture from) || !(target instanceof com.mojang.blaze3d.opengl.GlTexture to)
 				|| !(caps.OpenGL43 || caps.GL_ARB_copy_image)) {
@@ -284,6 +293,7 @@ final class SkinAtlas {
 		// Core in 4.3; the same entry point as the ARB_copy_image extension.
 		org.lwjgl.opengl.ARBCopyImage.glCopyImageSubData(from.glId(), org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, 0, sx, sy, 0,
 				to.glId(), org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, 0, dx, dy, 0, width, height, 1);
+		//#endif
 	}
 }
 //#endif

@@ -17,7 +17,11 @@ abstract class MapInstanceMixin {
 	private Identifier location;
 
 	@Inject(method = "updateTextureIfNeeded", require = 0, at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+			//#if MC >= 26.4
+			target = "Lcom/mojang/blaze3d/platform/NativeImage;writeToGpuTexture(Lcom/mojang/renderpearl/api/commands/CommandEncoder;Lcom/mojang/renderpearl/api/textures/GpuTexture;)V"))
+			//#else
 			target = "Lnet/minecraft/client/renderer/texture/DynamicTexture;upload()V"))
+			//#endif
 	private void polarium$changed(CallbackInfo ci) {
 		MapAtlas.changed(location);
 	}

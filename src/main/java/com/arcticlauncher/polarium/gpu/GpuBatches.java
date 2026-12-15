@@ -3,8 +3,8 @@ package com.arcticlauncher.polarium.gpu;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
-import com.mojang.blaze3d.systems.ScissorState;
 //#if MC < 26.3
+import com.mojang.blaze3d.systems.ScissorState;
 import net.minecraft.client.renderer.rendertype.OutputTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 //#endif
@@ -175,11 +175,11 @@ public final class GpuBatches implements GpuFeature {
 		if (batch == null) {
 			batch = spare.isEmpty() ? new Batch() : spare.removeLast();
 			batch.prepared = preparedType;
-			batch.pipeline = InstancedPipelines.twin(preparedType.pipeline(), mesh.vertexShader);
-			//#if MC >= 26.3
+			batch.pipeline = InstancedPipelines.twin(InstancedPipelines.pipeline(preparedType), mesh.vertexShader);
+			//#if MC >= 26.3 && MC < 26.4
 			if (preparedType.oitPipelineSet() != null) {
 				// Its transparency stages' twins too, before the game hands it over again (see drawInto).
-				InstancedPipelines.alsoNeedsOit(preparedType.pipeline(), mesh.vertexShader, preparedType.oitPipelineSet());
+				InstancedPipelines.alsoNeedsOit(InstancedPipelines.pipeline(preparedType), mesh.vertexShader, preparedType.oitPipelineSet());
 			}
 			//#endif
 			batch.mesh = mesh;
@@ -214,6 +214,9 @@ public final class GpuBatches implements GpuFeature {
 		if (a == b) {
 			return true;
 		}
+		//#if MC >= 26.4
+		if (InstancedPipelines.pipeline(a) != InstancedPipelines.pipeline(b) || a.textures().size() != b.textures().size()) {
+		//#else
 		//#if MC >= 26.3
 		boolean sameTarget = a.oitPipelineSet() == b.oitPipelineSet();
 		//#else
@@ -221,6 +224,7 @@ public final class GpuBatches implements GpuFeature {
 		//#endif
 		if (a.pipeline() != b.pipeline() || !sameTarget || !a.scissorState().equals(b.scissorState())
 				|| a.textures().size() != b.textures().size()) {
+		//#endif
 			return false;
 		}
 		for (int i = 0; i < a.textures().size(); i++) {
@@ -449,22 +453,28 @@ public final class GpuBatches implements GpuFeature {
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 		for (Batch batch : batches) {
 			PreparedRenderType type = batch.prepared;
-			RenderPipeline pipeline = stage != null && type.oitPipelineSet() != null
-					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(stage), batch.mesh.vertexShader)
-					: batch.pipeline;
 			// Never RenderSystem.getCompiledPipeline: on a twin not in the game's cache it waits on the
 			// compile, forever if that stalls (crash 596). One not compiled (yet) isn't drawn: the game's
 			// pipelines draw entities until their twins are ready (InstancedPipelines.ready).
-			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(pipeline);
+			//#if MC >= 26.4
+			var compiled = InstancedPipelines.compiled(batch.pipeline, stage);
+			//#else
+			RenderPipeline pipeline = stage != null && type.oitPipelineSet() != null
+					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(stage), batch.mesh.vertexShader)
+					: batch.pipeline;
+			var compiled = InstancedPipelines.compiled(pipeline);
+			//#endif
 			if (compiled == null) {
 				continue;
 			}
 			int indexCount = batch.mesh.vertexCount / 4 * 6;
 			pass.pushDebugGroup(() -> "Polarium instanced " + type.name());
 			pass.setPipeline(compiled);
+			//#if MC < 26.4
 			if (type.scissorState().enabled()) {
 				pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
 			}
+			//#endif
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setUniform("DynamicTransforms", type.dynamicTransforms());
 			pass.setUniform("PolariumInstances", instances);

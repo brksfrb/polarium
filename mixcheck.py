@@ -186,12 +186,16 @@ def check(version):
             tn = re.match(r"L([\w/$]+);([\w<>$]+)(\(.*)", invoke)
             if not tn:
                 continue
-            _, name, desc = tn.groups()
+            owner, name, desc = tn.groups()
             body = jar.body(cls, method)
             # javap quotes constructor names: Owner."<init>":(...)V
             called = r'"?' + re.escape(name) + r'"?:' + re.escape(desc)
-            if body and not re.search(r"[./]" + called, body) and not re.search(r"Method " + called, body):
-                problems.append(f"{f}: {method} never calls {name}{desc}")
+            # javap omits the owner on calls to the class itself. Another class's
+            # update() in the same method must not hide a changed Gui.update signature.
+            qualified = re.escape(owner) + r"\." + called
+            local = owner.replace("/", ".") == cls and re.search(r"Method " + called, body)
+            if body and not re.search(qualified, body) and not local:
+                problems.append(f"{f}: {method} never calls {owner}.{name}{desc}")
     problems = list(dict.fromkeys(problems))
     for p in problems:
         print(f"{version}: {p}")

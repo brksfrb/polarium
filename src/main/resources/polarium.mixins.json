@@ -23,6 +23,8 @@
 		"ModelPartAccess",
 		"ModelFeatureRendererMixin",
 		"RenderTypeFeatureRendererMixin",
+		"RenderTypeAccess",
+		"RenderSetupAccess",
 		"ShaderSourceMixin",
 		"ItemFeatureRendererMixin",
 		"EntityCollideMixin",

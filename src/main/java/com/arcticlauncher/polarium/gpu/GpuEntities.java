@@ -6,6 +6,9 @@ import java.util.Map;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
+//#if MC >= 26.4
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+//#endif
 import net.minecraft.resources.Identifier;
 
 /**
@@ -84,7 +87,7 @@ public final class GpuEntities {
 			return -1;
 		}
 		net.minecraft.client.renderer.rendertype.PreparedRenderType prepared = batches.prepare(renderType);
-		if (prepared.pipeline().getShaderDefines().flags().contains("APPLY_TEXTURE_MATRIX")) {
+		if (InstancedPipelines.pipeline(prepared).getShaderDefines().flags().contains("APPLY_TEXTURE_MATRIX")) {
 			return -1;
 		}
 		for (net.minecraft.client.renderer.rendertype.PreparedRenderType.Texture texture : prepared.textures()) {
@@ -120,16 +123,18 @@ public final class GpuEntities {
 
 	/** Whether models of this render type can be drawn on the GPU path at all. */
 	static boolean drawable(RenderType renderType) {
-		return InstancedPipelines.usable(renderType.pipeline(), ENTITY_SHADER, ModelMesh.SHADER);
+		return InstancedPipelines.usable(renderType, ENTITY_SHADER, ModelMesh.SHADER);
 	}
 
 	private static boolean takeable(ModelFeatureRenderer.Submit<?> submit) {
-		//#if MC >= 26.3
+		//#if MC >= 26.4
+		return (submit.uvMapping() == null || submit.uvMapping() instanceof TextureAtlasSprite) && submit.sheetedDecalPose() == null
+		//#elif MC >= 26.3
 		return submit.uvMapping() == null && submit.sheetedDecalPose() == null
 		//#else
 		return submit.sprite() == null && submit.sheetedDecalPose() == null
 		//#endif
-				&& InstancedPipelines.usable(submit.renderType().pipeline(), ENTITY_SHADER, ModelMesh.SHADER);
+				&& InstancedPipelines.usable(submit.renderType(), ENTITY_SHADER, ModelMesh.SHADER);
 	}
 
 	/** Take this submit onto the GPU path; false to let the game build its vertices. */
@@ -417,19 +422,21 @@ public final class GpuEntities {
 		bucket.atlasTexture = null;
 		bucket.batchOwner = bucket;
 		net.minecraft.client.renderer.rendertype.PreparedRenderType prepared = batches.prepare(renderType);
-		if (!SkinAtlas.ENABLED || prepared.pipeline().getShaderDefines().flags().contains("APPLY_TEXTURE_MATRIX")) {
+		if (!SkinAtlas.ENABLED || InstancedPipelines.pipeline(prepared).getShaderDefines().flags().contains("APPLY_TEXTURE_MATRIX")) {
 			return;
 		}
 		java.util.List<Object> family = new java.util.ArrayList<>();
 		family.add(bucket.model);
 		family.add(java.util.Objects.requireNonNullElse(bucket.owner, "posed itself"));
-		family.add(prepared.pipeline());
-		//#if MC >= 26.3
+		family.add(InstancedPipelines.pipeline(prepared));
+		//#if MC >= 26.3 && MC < 26.4
 		family.add(java.util.Objects.requireNonNullElse(prepared.oitPipelineSet(), "no OIT"));
-		//#else
+		//#elif MC < 26.3
 		family.add(prepared.outputTarget());
 		//#endif
+		//#if MC < 26.4
 		family.add(prepared.scissorState());
+		//#endif
 		com.mojang.blaze3d.textures.GpuTextureView texture = null;
 		for (net.minecraft.client.renderer.rendertype.PreparedRenderType.Texture t : prepared.textures()) {
 			family.add(t.name());
@@ -504,7 +511,18 @@ public final class GpuEntities {
 		ModelMesh mesh = mesh(model);
 		float[] uv = OWN_TEXTURE;
 		com.mojang.blaze3d.textures.GpuTextureView atlasView = null;
-		int cell = atlasCell(renderType);
+		//#if MC >= 26.4
+		// Chests and other sprite-backed models already use an atlas. TextureAtlasSprite
+		// maps each UV by the same offset and scale as our per-instance skin placement.
+		if (submit.uvMapping() instanceof TextureAtlasSprite sprite) {
+			cellUv[0] = sprite.getU0();
+			cellUv[1] = sprite.getV0();
+			cellUv[2] = sprite.getU1() - sprite.getU0();
+			cellUv[3] = sprite.getV1() - sprite.getV0();
+			uv = cellUv;
+		}
+		//#endif
+		int cell = uv == OWN_TEXTURE ? atlasCell(renderType) : -1;
 		if (cell >= 0) {
 			atlasView = atlas.view();
 			float size = atlas.size();

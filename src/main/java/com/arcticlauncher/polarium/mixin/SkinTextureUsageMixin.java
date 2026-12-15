@@ -29,7 +29,11 @@ abstract class SkinTextureUsageMixin {
 			at = @At("HEAD"), argsOnly = true, ordinal = 0)
 	private int polarium$copyableSkins(int usage, Supplier<String> label, int same, GpuFormat format, int width, int height, int layers, int mips) {
 //#endif
-		return width == 64 && height == 64 && layers == 1 && mips == 1 && format == GpuFormat.RGBA8_UNORM
+		boolean copyable = width == 64 && height == 64;
+		//#if MC >= 26.4
+		copyable |= width == 128 && height == 128 && Boolean.getBoolean("polarium.mapAtlas");
+		//#endif
+		return copyable && layers == 1 && mips == 1 && format == GpuFormat.RGBA8_UNORM
 				? usage | GpuTexture.USAGE_COPY_SRC : usage;
 	}
 }

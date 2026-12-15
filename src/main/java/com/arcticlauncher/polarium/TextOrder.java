@@ -47,7 +47,11 @@ public final class TextOrder {
 	public static void check(FormattedText text, FormattedCharSequence mine, FormattedCharSequence theirs) {
 		CHECKED.incrementAndGet();
 		if (!flatten(mine).equals(flatten(theirs)) && DIFFERENT.incrementAndGet() < 10) {
+			//#if MC >= 26.4
+			org.slf4j.LoggerFactory.getLogger("Polarium").warn("Polarium text order differs for \"{}\"", text.getString(FormattedText.DEFAULT_MAX_ITERATION));
+			//#else
 			org.slf4j.LoggerFactory.getLogger("Polarium").warn("Polarium text order differs for \"{}\"", text.getString());
+			//#endif
 		}
 		long now = System.nanoTime();
 		if (now - reported > 10_000_000_000L) {
