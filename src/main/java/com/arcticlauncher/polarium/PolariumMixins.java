@@ -37,7 +37,9 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 			// Moonrise replaces Entity.collide; Mixin can't prepare our wrap on the merged method (crash at startup).
 			return false;
 		}
-		if (mixinClassName.endsWith(".LevelRendererChunkPrepMixin") && skipsChunkPrep(isModLoaded("sodium"))) {
+		if ((mixinClassName.endsWith(".LevelRendererChunkPrepMixin")
+				|| mixinClassName.endsWith(".CompiledSectionMeshMixin")
+				|| mixinClassName.endsWith(".UberGpuBufferMixin")) && skipsChunkPrep(isModLoaded("sodium"))) {
 			return false;
 		}
 		return !OFF;

@@ -82,7 +82,10 @@
 		"InterpolationSkipMixin",
 		"FrustumAccess",
 		"EntityRendererCullMixin",
-		"TextFeatureRendererMixin"
+		"TextFeatureRendererMixin",
+		"CompiledSectionMeshMixin",
+		"UberGpuBufferMixin",
+		"GlProgramUniformCacheMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
