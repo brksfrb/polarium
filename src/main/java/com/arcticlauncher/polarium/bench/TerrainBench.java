@@ -73,6 +73,7 @@ public final class TerrainBench implements ClientModInitializer {
 		mc.options.framerateLimit().set(260);
 		mc.options.enableVsync().set(false);
 		mc.options.pauseOnLostFocus = false;
+		mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED);
 		mc.options.renderDistance().set(RENDER_DISTANCE);
 		String name = "Polarium Bench Terrain " + System.currentTimeMillis();
 		LevelSettings settings = new LevelSettings(name, GameType.CREATIVE,
@@ -278,7 +279,32 @@ public final class TerrainBench implements ClientModInitializer {
 		int min = samples.stream().mapToInt(Integer::intValue).min().orElse(0);
 		LOG.info(String.format(java.util.Locale.ROOT, "terrain bench: RESULT mode=%s polarium=%s rd=%d fps_avg=%.1f fps_min=%d samples=%s",
 				MODE, !Boolean.getBoolean("polarium.off"), RENDER_DISTANCE, avg, min, samples));
-		TIMER.schedule(() -> run(mc::stop), 2, TimeUnit.SECONDS);
+		String shot = System.getProperty("polarium.bench.shot");
+		if (shot != null && !shot.isEmpty()) {
+			mc.player.setYRot(0f);
+			mc.player.setXRot("base".equals(MODE) ? 14f : 15f);
+			TIMER.schedule(() -> run(() -> saveShot(mc, shot)), 500, TimeUnit.MILLISECONDS);
+			TIMER.schedule(() -> run(mc::stop), 3, TimeUnit.SECONDS);
+		} else {
+			TIMER.schedule(() -> run(mc::stop), 2, TimeUnit.SECONDS);
+		}
+	}
+
+
+	private static void saveShot(Minecraft mc, String path) {
+		//#if MC >= 26.2
+		com.mojang.blaze3d.pipeline.RenderTarget target = mc.gameRenderer.mainRenderTarget();
+		//#else
+		com.mojang.blaze3d.pipeline.RenderTarget target = mc.getMainRenderTarget();
+		//#endif
+		net.minecraft.client.Screenshot.takeScreenshot(target, image -> {
+			try (image) {
+				image.writeToFile(new java.io.File(path));
+				LOG.info("terrain bench: saved screenshot {}", path);
+			} catch (java.io.IOException e) {
+				LOG.error("terrain bench: couldn't save {}", path, e);
+			}
+		});
 	}
 
 	private static net.minecraft.client.gui.screens.@org.jspecify.annotations.Nullable Screen screen(Minecraft mc) {
