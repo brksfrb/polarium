@@ -19,7 +19,19 @@
 		"WorldRendererCloudsMixin",
 		"ClientPlayerLookMixin",
 		"ServerPackUrlMixin",
-		"HeldKeysMixin"
+		"HeldKeysMixin",
+		"BlockModelRendererMixin",
+		"AmbientOcclusionCalculatorMixin",
+		"ChunkRenderCacheMixin",
+		"BiomeColorsMixin",
+		"ChunkOcclusionDataBuilderMixin",
+		"WorldLightAllocMixin",
+		"FluidRendererMixin",
+		"OreFeatureMixin",
+		"WeightingMixin",
+		"TextRendererBatchMixin",
+		"MinecraftClientLoopMixin",
+		"MinecraftServerQueueMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

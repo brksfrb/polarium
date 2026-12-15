@@ -15,7 +15,8 @@
 	"entrypoints": {
 		"client": ["com.arcticlauncher.polarium.legacy.PolariumLegacy"]
 	},
-	"mixins": ["polarium-legacy.mixins.json"],
+	"accessWidener": "polarium-legacy.accesswidener",
+  "mixins": ["polarium-legacy.mixins.json"],
 	"depends": {
 		"fabricloader": ">=0.16.0",
 		"minecraft": ${minecraft_range}

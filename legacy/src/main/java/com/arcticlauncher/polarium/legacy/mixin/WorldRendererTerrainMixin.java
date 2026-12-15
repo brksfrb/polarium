@@ -118,6 +118,8 @@ abstract class WorldRendererTerrainMixin {
 	private final OpenFacesCache polarium$openFaces = new OpenFacesCache();
 	@Unique
 	private final EntitySections polarium$entitySections = new EntitySections();
+	@Unique
+	private final java.util.ArrayList<Object> polarium$beSections = new java.util.ArrayList<Object>();
 
 	@Shadow
 	public abstract void reload();
@@ -323,6 +325,15 @@ abstract class WorldRendererTerrainMixin {
 		return sections == null ? visible.iterator() : sections.iterator();
 	}
 
+	/** The second pass over visible sections (block entities): only sections that actually contain a block entity. */
+	@Redirect(method = "renderEntities", at = @At(value = "INVOKE", target = "Ljava/util/List;iterator()Ljava/util/Iterator;", ordinal = 1))
+	private Iterator<?> polarium$blockEntitySections(List<?> visible) {
+		if (!Flags.ENTITIES || !polarium$ownList) {
+			return visible.iterator();
+		}
+		return polarium$beSections.iterator();
+	}
+
 	@Unique
 	private BuiltChunk polarium$chunkAt(BlockPos pos) {
 		StorageAccess access = (StorageAccess) chunks;
@@ -415,6 +426,7 @@ abstract class WorldRendererTerrainMixin {
 		TerrainWalk walk = polarium$walk;
 		List<Object> list = visibleChunks;
 		list.clear();
+		polarium$beSections.clear();
 		polarium$entitySections.begin(polarium$records.length);
 		try {
 			for (int n = 0; n < walk.visibleCount; n++) {
@@ -427,6 +439,9 @@ abstract class WorldRendererTerrainMixin {
 					polarium$records[index] = record;
 				}
 				list.add(record);
+				if (!chunk.method_10170().getBlockEntities().isEmpty()) {
+					polarium$beSections.add(record);
+				}
 			}
 			polarium$ownList = true;
 		} catch (ReflectiveOperationException ex) {

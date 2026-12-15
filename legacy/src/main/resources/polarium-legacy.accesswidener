@@ -1,0 +1,5 @@
+accessWidener v2 named
+accessible class net/minecraft/client/render/block/BlockModelRenderer$AmbientOcclusionCalculator
+accessible method net/minecraft/client/render/block/BlockModelRenderer$AmbientOcclusionCalculator <init> (Lnet/minecraft/client/render/block/BlockModelRenderer;)V
+accessible method net/minecraft/client/render/block/BlockModelRenderer renderQuadsSmooth (Lnet/minecraft/world/BlockView;Lnet/minecraft/block/Block;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/client/render/BufferBuilder;Ljava/util/List;[FLjava/util/BitSet;Lnet/minecraft/client/render/block/BlockModelRenderer$AmbientOcclusionCalculator;)V
+accessible field net/minecraft/util/collection/Weighting$Weight weight I

@@ -121,6 +121,12 @@ tasks.named('compileJava') {
 	dependsOn 'preprocessJava'
 }
 
+loom {
+	if (!packOnly) {
+		accessWidenerPath = file("src/main/resources/polarium-legacy.accesswidener")
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${mc}"
 	mappings(legacy.yarn(mc, project.yarn_build))
@@ -150,6 +156,7 @@ processResources {
 			def manifest = new File(destinationDir, 'fabric.mod.json')
 			def mod = slurper.parse(manifest)
 			mod.remove('entrypoints')
+			mod.remove('accessWidener')
 			mod.description = 'Faster resource pack ZIP loading.'
 			manifest.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mod)), 'UTF-8')
 		}
