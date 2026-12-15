@@ -219,8 +219,9 @@ final class CrowdRecorder implements SubmitNodeCollector {
 			fail("item away from the hands");
 			return;
 		}
-		if (foil != ItemStackRenderState.FoilType.NONE || outline != 0 || context == ItemDisplayContext.GUI || kept.length == 0
-				|| !GpuItems.drawable(kept)) {
+		boolean glint = foil == ItemStackRenderState.FoilType.STANDARD;
+		if ((foil != ItemStackRenderState.FoilType.NONE && !glint) || outline != 0 || context == ItemDisplayContext.GUI || kept.length == 0
+				|| !GpuItems.drawable(kept, glint)) {
 			fail("item drawn specially");
 			return;
 		}
@@ -230,7 +231,7 @@ final class CrowdRecorder implements SubmitNodeCollector {
 		((ArmedModel) (Object) renderer.getModel()).translateToHand(state, arm, hand);
 		Matrix4f local = hand.last().pose().invert(new Matrix4f()).mul(pose.pose());
 		recipe.items.add(new CrowdRecipe.ItemEntry(arm, local, keptTints, overlay, light, light == state.lightCoords,
-				Crowd.itemBucket(kept, context, order)));
+				Crowd.itemBucket(kept, context, order, glint)));
 	}
 
 	/**

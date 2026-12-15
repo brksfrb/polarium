@@ -20,8 +20,19 @@ import org.joml.Matrix4f;
  */
 public final class GpuItems {
 	private static final Identifier ITEM_SHADER = Identifier.withDefaultNamespace("core/item");
+	private static final Identifier GLINT_SHADER = Identifier.withDefaultNamespace("core/glint");
+	private static final boolean GPU_ITEM_GLINT = !"false".equals(System.getProperty("polarium.gpuItemGlint"));
 	/** Meshes by the quads they were made from (the game refills one list per item every frame). */
 	private final Map<QuadsKey, List<ItemMesh>> meshes = new HashMap<>();
+	//#if MC >= 26.3
+	/** Single-pass glint meshes on 26.3+ (built with MaterialInfo.itemGlintRenderType). */
+	private final Map<QuadsKey, List<ItemMesh>> glintMeshes = new HashMap<>();
+	private final Map<BakedQuad, Quick> glintQuick = new java.util.IdentityHashMap<>();
+	//#else
+	/** Submits whose STANDARD foil was captured on GPU during prepareMainSubmit (skip CPU prepareFoilSubmit). */
+	private final java.util.Set<ItemFeatureRenderer.Submit> capturedFoil =
+			java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+	//#endif
 	private final QuadsKey probe = new QuadsKey();
 	/**
 	 * In front of {@link #meshes}: by the list's first quad, checked against its
@@ -35,7 +46,26 @@ public final class GpuItems {
 
 	public GpuItems() {
 		batches.beforeUpload(CrowdFrame::computeAll);
+		//#if MC < 26.3
+		batches.afterFrame(capturedFoil::clear);
+		//#endif
 	}
+
+	//#if MC < 26.3
+	/** True if this submit's foil pass was already queued on the GPU during capture(). */
+	public boolean consumeCapturedFoil(ItemFeatureRenderer.Submit submit) {
+		return capturedFoil.remove(submit);
+	}
+
+	private static net.minecraft.client.renderer.rendertype.RenderType glintRenderTypeFor(
+			net.minecraft.client.renderer.rendertype.RenderType base) {
+		boolean transparent = net.minecraft.client.Minecraft.getInstance().gameRenderer.gameRenderState().useShaderTransparency()
+				&& base.outputTarget() == net.minecraft.client.renderer.rendertype.OutputTarget.ITEM_ENTITY_TARGET;
+		return transparent
+				? net.minecraft.client.renderer.rendertype.RenderTypes.glintTranslucent()
+				: net.minecraft.client.renderer.rendertype.RenderTypes.glint();
+	}
+	//#endif
 
 	public GpuBatches batches() {
 		return batches;
@@ -47,14 +77,16 @@ public final class GpuItems {
 			addCrowd(crowd);
 			return true;
 		}
-		// Enchanted items stay on the game's path: their glint is drawn on top at exactly
-		// the item's depth, which only the game's own (CPU) positions match.
+		ItemStackRenderState.FoilType foil = submit.foilType();
+		boolean standardGlint = foil == ItemStackRenderState.FoilType.STANDARD;
 		if (!batches.preparing() || submit.outlineColor() != 0 || submit.displayContext() == ItemDisplayContext.GUI
-				|| submit.foilType() != ItemStackRenderState.FoilType.NONE || submit.quads().isEmpty()) {
+				|| (foil != ItemStackRenderState.FoilType.NONE && !(standardGlint && GPU_ITEM_GLINT))
+				|| submit.quads().isEmpty()) {
 			return false;
 		}
 		try {
-			List<ItemMesh> parts = meshes(submit.quads());
+			//#if MC >= 26.3
+			List<ItemMesh> parts = standardGlint ? glintMeshes(submit.quads()) : meshes(submit.quads());
 			if (parts.isEmpty()) {
 				return false;
 			}
@@ -66,6 +98,29 @@ public final class GpuItems {
 			for (ItemMesh mesh : parts) {
 				write(batches.add(mesh.renderType, mesh), submit);
 			}
+			//#else
+			List<ItemMesh> parts = meshes(submit.quads());
+			if (parts.isEmpty()) {
+				return false;
+			}
+			for (ItemMesh mesh : parts) {
+				if (!InstancedPipelines.usable(mesh.renderType, ITEM_SHADER, ItemMesh.SHADER)) {
+					return false;
+				}
+				if (standardGlint && !InstancedPipelines.usable(glintRenderTypeFor(mesh.renderType), GLINT_SHADER, ItemMesh.GLINT_SHADER)) {
+					return false;
+				}
+			}
+			for (ItemMesh mesh : parts) {
+				write(batches.add(mesh.renderType, mesh), submit);
+				if (standardGlint) {
+					write(batches.add(glintRenderTypeFor(mesh.renderType), mesh.glintView()), submit);
+				}
+			}
+			if (standardGlint) {
+				capturedFoil.add(submit);
+			}
+			//#endif
 			return true;
 		} catch (RuntimeException | LinkageError e) {
 			GpuBatches.disable("couldn't take an item onto the GPU", e);
@@ -81,7 +136,12 @@ public final class GpuItems {
 				return;
 			}
 			try {
+				boolean glint = quads.bucket.glint;
+				//#if MC >= 26.3
+				List<ItemMesh> parts = glint ? glintMeshes(quads) : meshes(quads);
+				//#else
 				List<ItemMesh> parts = meshes(quads);
+				//#endif
 				boolean translucent = false;
 				for (ItemMesh mesh : parts) {
 					translucent |= mesh.renderType.hasBlending();
@@ -90,7 +150,11 @@ public final class GpuItems {
 					CrowdFrame.sortFarToNear(quads.bucket.members);
 				}
 				it.unimi.dsi.fastutil.ints.IntArrayList members = quads.bucket.members;
-				if (parts.size() == 1 && members.size() >= BULK_MIN) {
+				if (parts.size() == 1 && members.size() >= BULK_MIN
+						//#if MC < 26.3
+						&& !glint
+						//#endif
+				) {
 					// One render type (most items): one batch for everyone, places written on the helper threads.
 					ItemMesh mesh = parts.get(0);
 					int count = members.size();
@@ -113,9 +177,16 @@ public final class GpuItems {
 					return;
 				}
 				for (int i = 0; i < members.size(); i++) {
+					int member = members.getInt(i);
 					for (ItemMesh mesh : parts) {
 						InstanceData data = batches.add(mesh.renderType, mesh);
-						CrowdFrame.target(members.getInt(i), data, data.reserve(ItemMesh.TEXELS), null, null);
+						CrowdFrame.target(member, data, data.reserve(ItemMesh.TEXELS), null, null);
+						//#if MC < 26.3
+						if (glint) {
+							InstanceData gdata = batches.add(glintRenderTypeFor(mesh.renderType), mesh.glintView());
+							CrowdFrame.target(member, gdata, gdata.reserve(ItemMesh.TEXELS), null, null);
+						}
+						//#endif
 					}
 				}
 			} catch (RuntimeException | LinkageError e) {
@@ -131,15 +202,29 @@ public final class GpuItems {
 
 	/** Whether these quads can be drawn on the GPU path (checked before a crowd relies on it). */
 	static boolean drawable(BakedQuad[] quads) {
+		return drawable(quads, false);
+	}
+
+	static boolean drawable(BakedQuad[] quads, boolean glint) {
+		if (glint && !GPU_ITEM_GLINT) {
+			return false;
+		}
 		for (BakedQuad quad : quads) {
 			BakedQuad.MaterialInfo material = quad.materialInfo();
+			//#if MC >= 26.3
+			net.minecraft.client.renderer.rendertype.RenderType rt = glint ? material.itemGlintRenderType() : material.itemRenderType();
 			if (material.isTinted() && material.tintIndex() >= ItemMesh.TINT_SLOTS
-					|| !InstancedPipelines.usable(material.itemRenderType(), ITEM_SHADER, ItemMesh.SHADER)) {
+					|| !InstancedPipelines.usable(rt, ITEM_SHADER, ItemMesh.SHADER)
+					|| rt.hasBlending()) {
 				return false;
 			}
-			//#if MC >= 26.3
-			// 26.3 draws see-through item quads in a later phase of their own: those items go the game's way.
-			if (material.itemRenderType().hasBlending()) {
+			//#else
+			net.minecraft.client.renderer.rendertype.RenderType rt = material.itemRenderType();
+			if (material.isTinted() && material.tintIndex() >= ItemMesh.TINT_SLOTS
+					|| !InstancedPipelines.usable(rt, ITEM_SHADER, ItemMesh.SHADER)) {
+				return false;
+			}
+			if (glint && !InstancedPipelines.usable(glintRenderTypeFor(rt), GLINT_SHADER, ItemMesh.GLINT_SHADER)) {
 				return false;
 			}
 			//#endif
@@ -193,11 +278,32 @@ public final class GpuItems {
 		List<ItemMesh> found = meshes.get(probe);
 		if (found == null) {
 			BakedQuad[] copy = quads.toArray(new BakedQuad[0]);
-			found = ItemMesh.build(copy);
+			found = ItemMesh.build(copy, false);
 			meshes.put(new QuadsKey(copy, probe.hash), found);
 		}
 		return found;
 	}
+
+	//#if MC >= 26.3
+	private List<ItemMesh> glintMeshes(List<BakedQuad> quads) {
+		int size = quads.size();
+		BakedQuad first = quads.get(0);
+		BakedQuad last = quads.get(size - 1);
+		Quick known = glintQuick.get(first);
+		if (known != null && known.size == size && known.last == last) {
+			return known.meshes;
+		}
+		probe.look(quads);
+		List<ItemMesh> found = glintMeshes.get(probe);
+		if (found == null) {
+			BakedQuad[] copy = quads.toArray(new BakedQuad[0]);
+			found = ItemMesh.build(copy, true);
+			glintMeshes.put(new QuadsKey(copy, probe.hash), found);
+		}
+		glintQuick.put(first, new Quick(size, last, found));
+		return found;
+	}
+	//#endif
 
 	private static void write(InstanceData out, ItemFeatureRenderer.Submit submit) {
 		int overlay = submit.overlayCoords();
@@ -220,12 +326,22 @@ public final class GpuItems {
 		// Some of these may point at meshes about to close: they're found again next time.
 		quick.clear();
 		meshes.values().removeIf(parts -> {
-			boolean idle = !parts.isEmpty() && parts.stream().allMatch(mesh -> frame - mesh.lastUsedFrame > GpuBatches.MESH_IDLE_FRAMES);
+			boolean idle = !parts.isEmpty() && parts.stream().allMatch(mesh -> frame - mesh.lastUsedFrame() > GpuBatches.MESH_IDLE_FRAMES);
 			if (idle) {
 				parts.forEach(GpuMesh::close);
 			}
 			return idle;
 		});
+		//#if MC >= 26.3
+		glintQuick.clear();
+		glintMeshes.values().removeIf(parts -> {
+			boolean idle = !parts.isEmpty() && parts.stream().allMatch(mesh -> frame - mesh.lastUsedFrame() > GpuBatches.MESH_IDLE_FRAMES);
+			if (idle) {
+				parts.forEach(GpuMesh::close);
+			}
+			return idle;
+		});
+		//#endif
 	}
 
 	/** A list of quads, compared by which quad objects it holds (they come from baked models, so they're shared). */

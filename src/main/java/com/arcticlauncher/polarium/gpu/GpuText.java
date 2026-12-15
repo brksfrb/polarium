@@ -154,8 +154,9 @@ public final class GpuText implements GpuFeature {
 			return false;
 		}
 		try {
+			boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
 			for (GlyphRuns.Run run : runs) {
-				if (shaderFor(run.renderType(mode)) == null || !place(run)) {
+				if (shaderFor(run.renderType(mode), seeThrough) == null || !place(run)) {
 					return false;
 				}
 			}
@@ -165,7 +166,7 @@ public final class GpuText implements GpuFeature {
 			tags.put(pose.m02(), pose.m12(), pose.m22(), pose.m32());
 			tags.put(lightCoords & 0xFFFF, (lightCoords >>> 16) & 0xFFFF, 0, 0);
 			for (GlyphRuns.Run run : runs) {
-				add(batchFor(group, run.renderType(mode)), run, tag);
+				add(batchFor(group, run.renderType(mode), seeThrough), run, tag);
 			}
 			return true;
 		} catch (RuntimeException | LinkageError e) {
@@ -479,8 +480,19 @@ public final class GpuText implements GpuFeature {
 	 * (until then the game draws the tag; never waits on the compile).
 	 */
 	private static @Nullable Identifier shaderFor(RenderType type) {
+		return shaderFor(type, false);
+	}
+
+	private static @Nullable Identifier shaderFor(RenderType type, boolean seeThrough) {
 		Identifier shader = twinShader(type);
-		return shader != null && InstancedPipelines.ready(InstancedPipelines.pipeline(type), shader, LAYOUT, SLOT_FORMAT, ITEM_FORMAT) ? shader : null;
+		if (shader == null) {
+			return null;
+		}
+		//#if MC >= 26.4
+		return InstancedPipelines.readyWithOit(type, shader, seeThrough, LAYOUT, SLOT_FORMAT, ITEM_FORMAT) ? shader : null;
+		//#else
+		return InstancedPipelines.ready(InstancedPipelines.pipeline(type), shader, LAYOUT, SLOT_FORMAT, ITEM_FORMAT) ? shader : null;
+		//#endif
 	}
 
 	/** The vertex shader of this type's twin, if Polarium draws text of this type. */
@@ -499,6 +511,10 @@ public final class GpuText implements GpuFeature {
 	}
 
 	private Batch batchFor(List<Batch> group, RenderType type) {
+		return batchFor(group, type, false);
+	}
+
+	private Batch batchFor(List<Batch> group, RenderType type, boolean seeThrough) {
 		for (Batch batch : group) {
 			if (batch.type == type) {
 				return batch;
@@ -507,7 +523,16 @@ public final class GpuText implements GpuFeature {
 		Batch batch = spare.isEmpty() ? new Batch() : spare.removeLast();
 		batch.type = type;
 		batch.prepared = prepared.computeIfAbsent(type, RenderType::prepare);
+		//#if MC >= 26.4
+		batch.pipeline = InstancedPipelines.twin(InstancedPipelines.pipeline(batch.prepared), twinShader(type), seeThrough, LAYOUT, SLOT_FORMAT, ITEM_FORMAT);
+		//#else
 		batch.pipeline = InstancedPipelines.twin(InstancedPipelines.pipeline(batch.prepared), twinShader(type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT);
+		//#endif
+		//#if MC >= 26.3 && MC < 26.4
+		if (batch.prepared.oitPipelineSet() != null) {
+			InstancedPipelines.alsoNeedsOit(InstancedPipelines.pipeline(batch.prepared), twinShader(type), batch.prepared.oitPipelineSet(), LAYOUT, SLOT_FORMAT, ITEM_FORMAT);
+		}
+		//#endif
 		batch.count = 0;
 		batch.maxVertices = 0;
 		group.add(batch);
@@ -531,14 +556,17 @@ public final class GpuText implements GpuFeature {
 	@Override
 	public void executeGroup(int groupIndex, RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage) {
 		this.pass = pass;
+		this.stage = stage;
 		try {
 			executeGroup(groupIndex);
 		} finally {
 			this.pass = null;
+			this.stage = null;
 		}
 	}
 
 	private @Nullable RenderPass pass;
+	private net.minecraft.client.renderer.oit.@Nullable OitStage stage;
 	//#endif
 
 	@Override
@@ -690,7 +718,14 @@ public final class GpuText implements GpuFeature {
 			PreparedRenderType type = batch.prepared;
 			int indexCount = (batch.maxVertices + 3) / 4 * 6;
 			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
-			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(batch.pipeline);
+			//#if MC >= 26.4
+			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(batch.pipeline, this.stage);
+			//#else
+			RenderPipeline stagePipe = this.stage != null && type.oitPipelineSet() != null
+					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(this.stage), twinShader(batch.type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT)
+					: batch.pipeline;
+			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(stagePipe);
+			//#endif
 			if (compiled == null) {
 				continue;
 			}

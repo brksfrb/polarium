@@ -1,4 +1,4 @@
-//#if MC >= 26.2 && MC < 26.3
+//#if MC >= 26.2
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.GlyphRuns;
@@ -16,9 +16,9 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 
 /**
- * Caches world text layouts (signs, hanging signs) via {@link SignTextCache}
- * and pools their glyphs onto the GPU via {@link GpuText}, eliminating
- * per-frame CPU font shaping and vertex buffer building in bases with many signs.
+ * Caches world text layouts (signs, hanging signs, and on 26.3+ player
+ * nametags / below_name HP bars / text displays) via {@link SignTextCache}
+ * and pools their glyphs onto the GPU via {@link GpuText}.
  */
 @Mixin(TextFeatureRenderer.class)
 abstract class TextFeatureRendererMixin implements GpuBatchesHolder {
@@ -43,11 +43,24 @@ abstract class TextFeatureRendererMixin implements GpuBatchesHolder {
 		fallback.clear();
 		for (int i = 0, n = submits.size(); i < n; i++) {
 			TextFeatureRenderer.Submit submit = submits.get(i);
+			//#if MC >= 26.3
+			if (!(submit.content() instanceof TextFeatureRenderer.Content.Text text)) {
+				fallback.add(submit);
+				continue;
+			}
+			if (text.string() == net.minecraft.util.FormattedCharSequence.EMPTY && text.backgroundColor() == 0) {
+				continue;
+			}
+			SignTextCache.Entry entry = SignTextCache.get(font, text);
+			int outlineColor = text.outlineColor();
+			//#else
 			if (submit.string() == net.minecraft.util.FormattedCharSequence.EMPTY && submit.backgroundColor() == 0) {
 				continue;
 			}
 			SignTextCache.Entry entry = SignTextCache.get(font, submit);
-			if (submit.outlineColor() == 0) {
+			int outlineColor = submit.outlineColor();
+			//#endif
+			if (outlineColor == 0) {
 				if (entry.main instanceof GlyphRuns.Holder
 						&& polarium$gpu.capture(entry.main, submit.displayMode(), submit.pose(), submit.lightCoords())) {
 					continue;
@@ -59,8 +72,6 @@ abstract class TextFeatureRendererMixin implements GpuBatchesHolder {
 				boolean mainOk = outlineOk && entry.main instanceof GlyphRuns.Holder
 						&& polarium$gpu.capture(entry.main, Font.DisplayMode.POLYGON_OFFSET, submit.pose(), submit.lightCoords());
 				if (!mainOk) {
-					// If outline succeeded and main failed, main drawn on CPU still renders after GPU batches (correct order).
-					// If outline failed, vanilla draws both outline and main in order.
 					fallback.add(submit);
 				}
 			}

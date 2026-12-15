@@ -161,11 +161,15 @@ final class InstancedPipelines {
 		//#endif
 	}
 
+	private static final Identifier GLINT_SHADER = Identifier.withDefaultNamespace("core/glint");
+
 	/** Whether this pipeline is one of the game's pipelines for {@code vertexShader} (whose instanced twin Polarium has). */
 	static boolean supports(RenderPipeline pipeline, Identifier vertexShader) {
+		VertexFormat binding = pipeline.getVertexFormatBinding(0);
 		return vertexShader.equals(vertexShader(pipeline))
 				&& pipeline.getPrimitiveTopology() == PrimitiveTopology.QUADS
-				&& DefaultVertexFormat.ENTITY.equals(pipeline.getVertexFormatBinding(0));
+				&& (DefaultVertexFormat.ENTITY.equals(binding)
+						|| (GLINT_SHADER.equals(vertexShader) && DefaultVertexFormat.POSITION_TEX.equals(binding)));
 	}
 
 	static RenderPipeline twin(RenderPipeline original, Identifier vertexShader) {
@@ -255,6 +259,51 @@ final class InstancedPipelines {
 	static boolean ready(RenderPipeline original, Identifier vertexShader, BindGroupLayout layout, VertexFormat... formats) {
 		return entry(original, vertexShader, layout, formats).ready();
 	}
+
+	//#if MC >= 26.4
+	static RenderPipeline twin(RenderPipeline original, Identifier vertexShader, boolean colorOnly, BindGroupLayout layout, VertexFormat... formats) {
+		Subpass subpass = colorOnly ? RenderPassLayouts.COLOR_ONLY.subpass(0) : RenderPassLayouts.COLOR_DEPTH.subpass(0);
+		return entry(original, vertexShader, subpass, layout, formats).pipeline;
+	}
+
+	/** Like {@link #ready}, supporting COLOR_ONLY (see-through) or COLOR_DEPTH + OIT transparency subpass twins. */
+	static boolean readyWithOit(RenderType type, Identifier vertexShader, boolean colorOnly, BindGroupLayout layout, VertexFormat... formats) {
+		RenderPipeline pipeline = pipeline(type);
+		if (colorOnly) {
+			return entry(pipeline, vertexShader, RenderPassLayouts.COLOR_ONLY.subpass(0), layout, formats).ready();
+		}
+		Twin twin = entry(pipeline, vertexShader, layout, formats);
+		if (type.hasBlending() && twin.alsoNeeds.isEmpty()) {
+			var setup = ((RenderTypeAccess) type).polarium$state();
+			var provider = ((RenderSetupAccess) (Object) setup).polarium$pipelineProvider();
+			List<Twin> stages = new ArrayList<>();
+			for (OitStage stage : OitStage.values()) {
+				RenderPipeline variant = provider.apply(stage);
+				if (variant == null) {
+					return stages.isEmpty() && twin.ready();
+				}
+				stages.add(entry(variant, vertexShader, stage.subpass(), layout, formats));
+			}
+			twin.alsoNeeds = List.copyOf(stages);
+		}
+		return twin.ready();
+	}
+	//#endif
+
+	//#if MC >= 26.3 && MC < 26.4
+	static void alsoNeedsOit(RenderPipeline original, Identifier vertexShader,
+			net.minecraft.client.renderer.oit.OitPipelineSet stages, BindGroupLayout layout, VertexFormat... formats) {
+		Twin twin = entry(original, vertexShader, layout, formats);
+		if (!twin.alsoNeeds.isEmpty()) {
+			return;
+		}
+		List<Twin> needs = new ArrayList<>();
+		for (net.minecraft.client.renderer.oit.OitStage stage : net.minecraft.client.renderer.oit.OitStage.values()) {
+			needs.add(entry(stages.getPipeline(stage), vertexShader, layout, formats));
+		}
+		twin.alsoNeeds = List.copyOf(needs);
+	}
+	//#endif
 
 	/**
 	 * Whether this pipeline is one of the game's for {@code gameShader} and its twin with

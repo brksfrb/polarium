@@ -99,7 +99,10 @@
 		"BiomeColorsMixin",
 		"BlockEntityCullMixin",
 		"ChunkSectionsToRenderMixin",
-		"VisGraphFloodFillMixin"
+		"VisGraphFloodFillMixin",
+		"ItemStackRenderStateMixin",
+		"ParticleMoveMixin",
+		"QuadParticleRenderStateMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

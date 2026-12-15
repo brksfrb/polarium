@@ -51,6 +51,9 @@ final class ModelCopies {
 
 	/** Models checked so far (render thread): whether each can be copied. */
 	private static final Map<Model<?>, Boolean> CHECKED = new java.util.WeakHashMap<>();
+	/** Fast last-hit cache (render thread) avoiding WeakHashMap ReferenceQueue polling on repeated armor/entity submits. */
+	private static @Nullable Model<?> lastModel;
+	private static boolean lastCopyable;
 
 	/**
 	 * Whether this model can be copied: its kind holds only copyable fields,
@@ -59,10 +62,14 @@ final class ModelCopies {
 	 * Render thread.
 	 */
 	static boolean copyable(Model<?> model) {
-		if (UNSAFE == null || !COPYABLE.computeIfAbsent(model.getClass(), ModelCopies::check)) {
-			return false;
+		if (model == lastModel) {
+			return lastCopyable;
 		}
-		return CHECKED.computeIfAbsent(model, ModelCopies::holdsOnlyParts);
+		boolean ok = UNSAFE != null && COPYABLE.computeIfAbsent(model.getClass(), ModelCopies::check)
+				&& CHECKED.computeIfAbsent(model, ModelCopies::holdsOnlyParts);
+		lastModel = model;
+		lastCopyable = ok;
+		return ok;
 	}
 
 	private static boolean holdsOnlyParts(Model<?> model) {

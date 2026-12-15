@@ -31,7 +31,7 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 		}
 		if (mixinClassName.endsWith(".BenchSkinMixin")) {
 			// Only for the crowd bench's players (they have no player list entry to get a skin from).
-			return "players".equals(System.getProperty("polarium.bench.kind"));
+			return "players".equals(System.getProperty("polarium.bench.kind")) || "pvp".equals(System.getProperty("polarium.bench.mode"));
 		}
 		if (mixinClassName.endsWith(".EntityCollideMixin") && skipsEntityCollide(isModLoaded("moonrise"))) {
 			// Moonrise replaces Entity.collide; Mixin can't prepare our wrap on the merged method (crash at startup).

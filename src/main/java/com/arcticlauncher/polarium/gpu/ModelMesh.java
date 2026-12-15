@@ -32,6 +32,8 @@ final class ModelMesh extends GpuMesh {
 
 	static final net.minecraft.resources.Identifier SHADER =
 			net.minecraft.resources.Identifier.fromNamespaceAndPath("polarium", "core/entity_instanced");
+	static final net.minecraft.resources.Identifier GLINT_SHADER =
+			net.minecraft.resources.Identifier.fromNamespaceAndPath("polarium", "core/entity_glint_instanced");
 
 	/** Parts in visiting order. */
 	final ModelPart[] parts;
@@ -70,6 +72,8 @@ final class ModelMesh extends GpuMesh {
 		this.rest = null;
 	}
 
+	private @org.jspecify.annotations.Nullable ModelMesh glintView;
+
 	private ModelMesh(ModelMesh shape, int[] parent, byte[] flag, float[] rest) {
 		super(shape.vertices, shape.vertexCount, shape.texelsPerInstance, SHADER);
 		this.parts = shape.parts;
@@ -78,6 +82,31 @@ final class ModelMesh extends GpuMesh {
 		this.parent = parent;
 		this.flag = flag;
 		this.rest = rest;
+	}
+
+	private ModelMesh(ModelMesh base, net.minecraft.resources.Identifier shader) {
+		super(base.vertices, base.vertexCount, base.texelsPerInstance, shader, false);
+		this.parts = base.parts;
+		this.subtreeEnd = base.subtreeEnd;
+		this.skeleton = base.skeleton;
+		this.parent = base.parent;
+		this.flag = base.flag;
+		this.rest = base.rest;
+	}
+
+	/** Lightweight view of this exact vertex buffer drawn with {@link #GLINT_SHADER} (no extra GPU memory). */
+	ModelMesh glintView() {
+		ModelMesh view = this.glintView;
+		if (view == null) {
+			view = new ModelMesh(this, GLINT_SHADER);
+			this.glintView = view;
+		}
+		return view;
+	}
+
+	@Override
+	long lastUsedFrame() {
+		return glintView != null ? Math.max(lastUsedFrame, glintView.lastUsedFrame) : lastUsedFrame;
 	}
 
 	static ModelMesh build(Model<?> model) {

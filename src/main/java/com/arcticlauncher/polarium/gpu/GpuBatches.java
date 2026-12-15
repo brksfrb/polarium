@@ -657,7 +657,7 @@ public final class GpuBatches implements GpuFeature {
 		Iterator<? extends GpuMesh> it = meshes.values().iterator();
 		while (it.hasNext()) {
 			GpuMesh mesh = it.next();
-			if (frame - mesh.lastUsedFrame > MESH_IDLE_FRAMES) {
+			if (frame - mesh.lastUsedFrame() > MESH_IDLE_FRAMES) {
 				mesh.close();
 				it.remove();
 			}

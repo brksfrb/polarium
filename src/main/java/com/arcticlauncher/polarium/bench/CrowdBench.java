@@ -73,6 +73,10 @@ public final class CrowdBench implements ClientModInitializer {
 		return PLAYER_SKINS.isEmpty() ? null : PLAYER_SKINS.get(id);
 	}
 
+	public static void registerSkin(java.util.UUID id, net.minecraft.world.entity.player.PlayerSkin skin) {
+		PLAYER_SKINS.put(id, skin);
+	}
+
 	/** -Dpolarium.bench.compass=true: every tenth bench player, and the bench's own hotbar, hold a spinning (recovery) compass. */
 	private static final boolean COMPASS = Boolean.getBoolean("polarium.bench.compass");
 	/** With compasses: every how many-th bench player holds one (-Dpolarium.bench.compassEvery, default 10). */

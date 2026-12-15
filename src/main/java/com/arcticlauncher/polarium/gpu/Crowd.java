@@ -159,15 +159,17 @@ public final class Crowd {
 		final ItemQuads quads;
 		final ItemDisplayContext context;
 		final int order;
+		final boolean glint;
 		final IntArrayList members = new IntArrayList();
 		long frame = -1;
 		float farthest;
 		int farthestEntity;
 
-		ItemBucket(BakedQuad[] quads, ItemDisplayContext context, int order) {
+		ItemBucket(BakedQuad[] quads, ItemDisplayContext context, int order, boolean glint) {
 			this.quads = new ItemQuads(quads, this);
 			this.context = context;
 			this.order = order;
+			this.glint = glint;
 		}
 	}
 
@@ -194,7 +196,7 @@ public final class Crowd {
 
 	private record ModelKey(Model<?> model, RenderType renderType, int order, @Nullable Model<?> owner) {}
 
-	private record ItemKey(BakedQuad first, BakedQuad last, int size, ItemDisplayContext context, int order) {}
+	private record ItemKey(BakedQuad first, BakedQuad last, int size, ItemDisplayContext context, int order, boolean glint) {}
 
 	static Bucket bucket(Model<?> model, RenderType renderType, int order, @Nullable Model<?> owner, int @Nullable [] borrowIndex) {
 		return MODEL_BUCKETS.computeIfAbsent(new ModelKey(model, renderType, order, owner),
@@ -264,9 +266,9 @@ public final class Crowd {
 		return false;
 	}
 
-	static ItemBucket itemBucket(BakedQuad[] quads, ItemDisplayContext context, int order) {
-		return ITEM_BUCKETS.computeIfAbsent(new ItemKey(quads[0], quads[quads.length - 1], quads.length, context, order),
-				key -> new ItemBucket(quads, context, order));
+	static ItemBucket itemBucket(BakedQuad[] quads, ItemDisplayContext context, int order, boolean glint) {
+		return ITEM_BUCKETS.computeIfAbsent(new ItemKey(quads[0], quads[quads.length - 1], quads.length, context, order, glint),
+				key -> new ItemBucket(quads, context, order, glint));
 	}
 
 	// ---- The level's entities are submitted (LevelRenderer.submitEntities) ----
@@ -332,7 +334,7 @@ public final class Crowd {
 	/** Off with -Dpolarium.crowdBulk=false: every crowd player goes through the game's submit, one by one. */
 	private static final boolean BULK = !"false".equals(System.getProperty("polarium.crowdBulk"));
 	/** Below this many entities taking them in bulk isn't worth it. */
-	private static final int BULK_MIN = 64;
+	private static final int BULK_MIN = 16;
 	private static boolean[] bulkTake = new boolean[0];
 	private static int[] bulkWhich = new int[0];
 

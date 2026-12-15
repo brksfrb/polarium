@@ -16,6 +16,8 @@ import net.minecraft.resources.Identifier;
  */
 public final class GpuEntities {
 	private static final Identifier ENTITY_SHADER = Identifier.withDefaultNamespace("core/entity");
+	private static final Identifier GLINT_SHADER = Identifier.withDefaultNamespace("core/glint");
+	private static final boolean GPU_ENTITY_GLINT = !"false".equals(System.getProperty("polarium.gpuEntityGlint"));
 	private final Map<Model<?>, ModelMesh> meshes = new IdentityHashMap<>();
 	/** Shapes drawn with another model's poses (see {@link ModelMesh#borrowing}), by (model, owner). */
 	private final Map<java.util.List<Model<?>>, ModelMesh> borrowedMeshes = new java.util.HashMap<>();
@@ -136,9 +138,13 @@ public final class GpuEntities {
 		}
 	}
 
+	private static boolean isGlint(RenderType renderType) {
+		return GPU_ENTITY_GLINT && InstancedPipelines.usable(renderType, GLINT_SHADER, ModelMesh.GLINT_SHADER);
+	}
+
 	/** Whether models of this render type can be drawn on the GPU path at all. */
 	static boolean drawable(RenderType renderType) {
-		return InstancedPipelines.usable(renderType, ENTITY_SHADER, ModelMesh.SHADER);
+		return InstancedPipelines.usable(renderType, ENTITY_SHADER, ModelMesh.SHADER) || isGlint(renderType);
 	}
 
 	private static boolean takeable(ModelFeatureRenderer.Submit<?> submit) {
@@ -148,7 +154,7 @@ public final class GpuEntities {
 		//#else
 		return submit.sheetedDecalPose() == null
 		//#endif
-				&& InstancedPipelines.usable(submit.renderType(), ENTITY_SHADER, ModelMesh.SHADER);
+				&& drawable(submit.renderType());
 	}
 
 	/** Take this submit onto the GPU path; false to let the game build its vertices. */
@@ -183,7 +189,8 @@ public final class GpuEntities {
 				return;
 			}
 			try {
-				ModelMesh mesh = group.owner == null ? crowdMesh(group.model) : borrowedMesh(group);
+				ModelMesh base = group.owner == null ? crowdMesh(group.model) : borrowedMesh(group);
+			ModelMesh mesh = !InstancedPipelines.supports(InstancedPipelines.pipeline(group.renderType), ENTITY_SHADER) ? base.glintView() : base;
 				if (group.renderType.hasBlending()) {
 					CrowdFrame.sortFarToNear(group.members);
 				}
@@ -522,14 +529,15 @@ public final class GpuEntities {
 	@SuppressWarnings({"unchecked", "rawtypes"})
 	private void add(ModelFeatureRenderer.Submit<?> submit, RenderType renderType) {
 		Model model = submit.model();
-		ModelMesh mesh = mesh(model);
+		boolean glint = !InstancedPipelines.supports(InstancedPipelines.pipeline(renderType), ENTITY_SHADER);
+		ModelMesh mesh = glint ? mesh(model).glintView() : mesh(model);
 		float[] uv = OWN_TEXTURE;
 		com.mojang.blaze3d.textures.GpuTextureView atlasView = null;
 		//#if MC >= 26.3
 		net.minecraft.client.renderer.texture.TextureAtlasSprite sprite =
-				submit.uvMapping() instanceof net.minecraft.client.renderer.texture.TextureAtlasSprite s ? s : null;
+				glint ? null : (submit.uvMapping() instanceof net.minecraft.client.renderer.texture.TextureAtlasSprite s ? s : null);
 		//#else
-		net.minecraft.client.renderer.texture.TextureAtlasSprite sprite = submit.sprite();
+		net.minecraft.client.renderer.texture.TextureAtlasSprite sprite = glint ? null : submit.sprite();
 		//#endif
 		if (sprite != null) {
 			// Block-entity models (chests, signs, banners, shulkers, beds, bells): affine UV sub-rect in the render type's atlas.

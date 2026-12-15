@@ -13,18 +13,30 @@ abstract class GpuMesh {
 	final int texelsPerInstance;
 	/** The vertex shader that reads this mesh and its instance data. */
 	final Identifier vertexShader;
+	final boolean ownsBuffer;
 	long lastUsedFrame;
 
 	GpuMesh(GpuBuffer vertices, int vertexCount, int texelsPerInstance, Identifier vertexShader) {
+		this(vertices, vertexCount, texelsPerInstance, vertexShader, true);
+	}
+
+	GpuMesh(GpuBuffer vertices, int vertexCount, int texelsPerInstance, Identifier vertexShader, boolean ownsBuffer) {
 		this.vertices = vertices;
 		this.vertexSlice = vertices.slice();
 		this.vertexCount = vertexCount;
 		this.texelsPerInstance = texelsPerInstance;
 		this.vertexShader = vertexShader;
+		this.ownsBuffer = ownsBuffer;
+	}
+
+	long lastUsedFrame() {
+		return lastUsedFrame;
 	}
 
 	void close() {
-		vertices.close();
+		if (ownsBuffer) {
+			vertices.close();
+		}
 	}
 }
 //#endif

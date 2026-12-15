@@ -22,50 +22,76 @@ import org.lwjgl.system.MemoryUtil;
 final class ItemMesh extends GpuMesh {
 	static final Identifier SHADER = Identifier.fromNamespaceAndPath("polarium", "core/item_instanced");
 	static final Identifier ENTITY_SHADER = Identifier.fromNamespaceAndPath("polarium", "core/item_entity_instanced");
+	static final Identifier GLINT_SHADER = Identifier.fromNamespaceAndPath("polarium", "core/item_glint_instanced");
 	/** Tint layers carried per entity; items using a later layer stay on the game's path. */
 	static final int TINT_SLOTS = 4;
 	/** (overlay, light), the pose's three rows, then the tint colors. */
 	static final int TEXELS = 4 + TINT_SLOTS;
 
 	final RenderType renderType;
+	private @org.jspecify.annotations.Nullable ItemMesh glintView;
 
-	private ItemMesh(RenderType renderType, GpuBuffer vertices, int vertexCount, Identifier shader) {
-		super(vertices, vertexCount, TEXELS, shader);
+	private ItemMesh(RenderType renderType, GpuBuffer vertices, int vertexCount, Identifier shader, boolean ownsBuffer) {
+		super(vertices, vertexCount, TEXELS, shader, ownsBuffer);
 		this.renderType = renderType;
+	}
+
+	/** Lightweight view of this exact vertex buffer drawn with {@link #GLINT_SHADER} (MC < 26.3 dual-pass foil). */
+	ItemMesh glintView() {
+		ItemMesh view = this.glintView;
+		if (view == null) {
+			view = new ItemMesh(renderType, vertices, vertexCount, GLINT_SHADER, false);
+			this.glintView = view;
+		}
+		return view;
+	}
+
+	@Override
+	long lastUsedFrame() {
+		return glintView != null ? Math.max(lastUsedFrame, glintView.lastUsedFrame) : lastUsedFrame;
+	}
+
+	private static RenderType quadRenderType(BakedQuad.MaterialInfo material, boolean glint) {
+		//#if MC >= 26.3
+		return glint ? material.itemGlintRenderType() : material.itemRenderType();
+		//#else
+		return material.itemRenderType();
+		//#endif
 	}
 
 	/** One mesh per render type the quads use, in order of first use; empty if a quad can't be drawn this way. */
 	static List<ItemMesh> build(BakedQuad[] quads) {
+		return build(quads, false);
+	}
+
+	static List<ItemMesh> build(BakedQuad[] quads, boolean glint) {
 		List<RenderType> types = new ArrayList<>();
 		for (BakedQuad quad : quads) {
 			BakedQuad.MaterialInfo material = quad.materialInfo();
 			if (material.isTinted() && material.tintIndex() >= TINT_SLOTS) {
 				return List.of();
 			}
-			if (!types.contains(material.itemRenderType())) {
-				types.add(material.itemRenderType());
+			RenderType type = quadRenderType(material, glint);
+			if (!types.contains(type)) {
+				types.add(type);
 			}
 		}
 		List<ItemMesh> meshes = new ArrayList<>(types.size());
 		for (RenderType type : types) {
-			meshes.add(build(quads, type));
+			meshes.add(build(quads, type, false, SHADER, glint));
 		}
 		return meshes;
 	}
 
 	/** One mesh of all these quads, drawn with {@code type} (a block model's quads: the submit names the render type, not the quads). */
 	static ItemMesh buildAs(BakedQuad[] quads, RenderType type, Identifier shader) {
-		return build(quads, type, true, shader);
+		return build(quads, type, true, shader, false);
 	}
 
-	private static ItemMesh build(BakedQuad[] quads, RenderType type) {
-		return build(quads, type, false, SHADER);
-	}
-
-	private static ItemMesh build(BakedQuad[] quads, RenderType type, boolean all, Identifier shader) {
+	private static ItemMesh build(BakedQuad[] quads, RenderType type, boolean all, Identifier shader, boolean glint) {
 		int vertexCount = 0;
 		for (BakedQuad quad : quads) {
-			if (all || quad.materialInfo().itemRenderType() == type) {
+			if (all || quadRenderType(quad.materialInfo(), glint) == type) {
 				vertexCount += BakedQuad.VERTEX_COUNT;
 			}
 		}
@@ -74,7 +100,7 @@ final class ItemMesh extends GpuMesh {
 		try {
 			for (BakedQuad quad : quads) {
 				BakedQuad.MaterialInfo material = quad.materialInfo();
-				if (!all && material.itemRenderType() != type) {
+				if (!all && quadRenderType(material, glint) != type) {
 					continue;
 				}
 				Vector3fc normal = quad.direction().getUnitVec3f();
@@ -90,7 +116,7 @@ final class ItemMesh extends GpuMesh {
 			}
 			data.flip();
 			GpuBuffer buffer = RenderSystem.getDevice().createBuffer(() -> "Polarium item mesh", GpuBuffer.USAGE_VERTEX, data);
-			return new ItemMesh(type, buffer, vertexCount, shader);
+			return new ItemMesh(type, buffer, vertexCount, shader, true);
 		} finally {
 			MemoryUtil.memFree(data);
 		}

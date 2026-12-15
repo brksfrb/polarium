@@ -1,4 +1,4 @@
-//#if MC >= 26.2 && MC < 26.3
+//#if MC >= 26.2
 package com.arcticlauncher.polarium;
 
 import java.util.IdentityHashMap;
@@ -45,14 +45,18 @@ public final class SignTextCache {
 	private SignTextCache() {}
 
 	/** Look up or lay out {@code submit}. Returned entry is valid until the next call for obfuscated text. */
+	//#if MC >= 26.3
+	public static Entry get(Font font, TextFeatureRenderer.Content.Text text) {
+		return get(font, text.string(), text.x(), text.y(), text.color(), text.dropShadow(), text.backgroundColor(), text.outlineColor());
+	}
+	//#else
 	public static Entry get(Font font, TextFeatureRenderer.Submit submit) {
-		FormattedCharSequence seq = submit.string();
-		float x = submit.x();
-		float y = submit.y();
-		int color = submit.color();
-		boolean dropShadow = submit.dropShadow();
-		int bg = submit.backgroundColor();
-		int outlineColor = submit.outlineColor();
+		return get(font, submit.string(), submit.x(), submit.y(), submit.color(), submit.dropShadow(), submit.backgroundColor(), submit.outlineColor());
+	}
+	//#endif
+
+	public static Entry get(Font font, FormattedCharSequence seq, float x, float y, int color,
+			boolean dropShadow, int bg, int outlineColor) {
 
 		Entry head = CACHE.get(seq);
 		if (head != null) {

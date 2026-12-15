@@ -24,8 +24,10 @@ public final class ShaderSources {
 
 	private static final java.util.Map<Identifier, Made> MADE = java.util.Map.of(
 			ModelMesh.SHADER, new Made(Identifier.withDefaultNamespace("core/entity"), "/polarium/entity_instanced.glsl"),
+			ModelMesh.GLINT_SHADER, new Made(Identifier.withDefaultNamespace("core/glint"), "/polarium/entity_instanced.glsl"),
 			ItemMesh.SHADER, new Made(Identifier.withDefaultNamespace("core/item"), "/polarium/item_instanced.glsl"),
 			ItemMesh.ENTITY_SHADER, new Made(Identifier.withDefaultNamespace("core/entity"), "/polarium/item_instanced.glsl"),
+			ItemMesh.GLINT_SHADER, new Made(Identifier.withDefaultNamespace("core/glint"), "/polarium/item_instanced.glsl"),
 			GpuText.TEXT_SHADER, new Made(Identifier.withDefaultNamespace("core/text"), "/polarium/text_pooled.glsl"),
 			GpuText.BACKGROUND_SHADER, new Made(Identifier.withDefaultNamespace("core/text_background"), "/polarium/text_background_pooled.glsl"));
 	/** The game's vertex inputs that Polarium supplies (as minecraft_Position, …). */
@@ -40,12 +42,12 @@ public final class ShaderSources {
 	private static final Pattern INPUT_USE = Pattern.compile("\\b(" + INPUTS + ")\\b");
 	private static final Pattern MAIN = Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*\\)");
 	private static final String HEADER = """
-			vec3 minecraft_Position;
-			vec4 minecraft_Color;
-			vec2 minecraft_UV0;
-			ivec2 minecraft_UV1;
-			ivec2 minecraft_UV2;
-			vec3 minecraft_Normal;
+			vec3 minecraft_Position = vec3(0.0);
+			vec4 minecraft_Color = vec4(1.0);
+			vec2 minecraft_UV0 = vec2(0.0);
+			ivec2 minecraft_UV1 = ivec2(0);
+			ivec2 minecraft_UV2 = ivec2(0);
+			vec3 minecraft_Normal = vec3(0.0, 1.0, 0.0);
 			void minecraft_main();
 			""";
 

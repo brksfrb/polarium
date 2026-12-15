@@ -36,4 +36,7 @@ public interface ItemLayerRenderStateAccess {
 
 	@Accessor("specialRenderer")
 	@Nullable SpecialModelRenderer<Object> polarium$specialRenderer();
+
+	@Accessor("extents")
+	java.util.function.Supplier<org.joml.Vector3fc[]> polarium$extents();
 }
