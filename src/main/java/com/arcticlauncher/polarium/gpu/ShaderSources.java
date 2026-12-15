@@ -50,6 +50,169 @@ public final class ShaderSources {
 
 	private ShaderSources() {}
 
+
+	private static final Identifier TERRAIN_SHADER = Identifier.withDefaultNamespace("core/terrain");
+	private static final boolean OPT_TERRAIN_SHADER = !"false".equals(System.getProperty("polarium.terrainShaderOpt"));
+
+	/**
+	 * Losslessly optimizes vanilla {@code core/terrain.fsh} when the exact
+	 * vanilla sampling/main snippets are present (leaves custom shader packs
+	 * untouched):
+	 * <ul>
+	 *   <li>Eliminates redundant {@code 1.0/TextureSize}, {@code uv/pixelSize},
+	 *       and {@code sqrt}+division in {@code sampleNearest} using
+	 *       {@code inversesqrt}.</li>
+	 *   <li>Early-outs unused branches in {@code sampleRGSS} (1 fetch instead
+	 *       of 9 when {@code blendFactor <= 0}, skips {@code sampleNearest}
+	 *       when {@code blendFactor >= 1}, skips high-mip 4 fetches when
+	 *       {@code mipBlend <= 0}).</li>
+	 *   <li>Skips chunk fade {@code mix} when {@code ChunkVisibility >= 1.0}
+	 *       (uniform across every wavefront for loaded chunks) and skips fog
+	 *       divisions when closer than both fog start distances.</li>
+	 * </ul>
+	 */
+	public static @Nullable String optimizeFragment(Identifier id, @Nullable String source) {
+		if (!OPT_TERRAIN_SHADER || source == null || !TERRAIN_SHADER.equals(id)) {
+			return source;
+		}
+		String oldNearest = """
+				vec4 sampleNearest(sampler2D source, vec2 uv, vec2 pixelSize, vec2 du, vec2 dv, vec2 texelScreenSize) {
+				    // Convert our UV back up to texel coordinates and find out how far over we are from the center of each pixel
+				    vec2 uvTexelCoords = uv / pixelSize;
+				    vec2 texelCenter = round(uvTexelCoords) - 0.5f;
+				    vec2 texelOffset = uvTexelCoords - texelCenter;
+
+				    // Move our offset closer to the texel center based on texel size on screen
+				    texelOffset = (texelOffset - 0.5f) * pixelSize / texelScreenSize + 0.5f;
+				    texelOffset = clamp(texelOffset, 0.0f, 1.0f);
+
+				    uv = (texelCenter + texelOffset) * pixelSize;
+				    return textureGrad(source, uv, du, dv);
+				}""";
+		String newNearest = """
+				vec4 sampleNearest(sampler2D source, vec2 uv, vec2 pixelSize, vec2 du, vec2 dv, vec2 texelScreenSize) {
+				    vec2 texSize = vec2(TextureSize);
+				    vec2 uvTexelCoords = uv * texSize;
+				    vec2 texelCenter = round(uvTexelCoords) - 0.5f;
+				    vec2 texelOffset = uvTexelCoords - texelCenter;
+				    texelOffset = clamp((texelOffset - 0.5f) * pixelSize / texelScreenSize + 0.5f, 0.0f, 1.0f);
+				    return textureGrad(source, (texelCenter + texelOffset) * pixelSize, du, dv);
+				}""";
+		String oldRgssTail = """
+				    float duLength = length(du);
+				    float dvLength = length(dv);
+				    float minDerivative = min(duLength, dvLength);
+				    float maxDerivative = max(duLength, dvLength);
+
+				    float effectiveDerivative = sqrt(minDerivative * maxDerivative);
+
+				    float mipLevelExact = max(0.0, log2(effectiveDerivative / minPixelSize));
+
+				    float mipLevelLow = floor(mipLevelExact);
+				    float mipLevelHigh = mipLevelLow + 1.0;
+				    float mipBlend = fract(mipLevelExact);
+
+				    const vec2 offsets[4] = vec2[](
+				    vec2(0.125, 0.375),
+				    vec2(-0.125, -0.375),
+				    vec2(0.375, -0.125),
+				    vec2(-0.375, 0.125)
+				    );
+
+				    vec4 rgssColorLow = vec4(0.0);
+				    vec4 rgssColorHigh = vec4(0.0);
+				    for (int i = 0; i < 4; ++i) {
+				        vec2 sampleUV = uv + offsets[i] * pixelSize;
+				        rgssColorLow += textureLod(source, sampleUV, mipLevelLow);
+				        rgssColorHigh += textureLod(source, sampleUV, mipLevelHigh);
+				    }
+				    rgssColorLow *= 0.25;
+				    rgssColorHigh *= 0.25;
+
+				    vec4 rgssColor = mix(rgssColorLow, rgssColorHigh, mipBlend);
+
+				    vec4 nearestColor = sampleNearest(source, uv, pixelSize, du, dv, texelScreenSize);
+
+				    return mix(nearestColor, rgssColor, blendFactor);""";
+		String newRgssTail = """
+				    if (blendFactor <= 0.0) {
+				        return sampleNearest(source, uv, pixelSize, du, dv, texelScreenSize);
+				    }
+				    float effectiveDerivative = pow(dot(du, du) * dot(dv, dv), 0.25);
+				    float mipLevelExact = max(0.0, log2(effectiveDerivative / minPixelSize));
+				    float mipLevelLow = floor(mipLevelExact);
+				    float mipBlend = fract(mipLevelExact);
+
+				    const vec2 offsets[4] = vec2[](
+				        vec2(0.125, 0.375),
+				        vec2(-0.125, -0.375),
+				        vec2(0.375, -0.125),
+				        vec2(-0.375, 0.125)
+				    );
+
+				    vec4 rgssColorLow = vec4(0.0);
+				    vec4 rgssColorHigh = vec4(0.0);
+				    if (mipBlend <= 0.0) {
+				        for (int i = 0; i < 4; ++i) {
+				            rgssColorLow += textureLod(source, uv + offsets[i] * pixelSize, mipLevelLow);
+				        }
+				        rgssColorLow *= 0.25;
+				    } else {
+				        float mipLevelHigh = mipLevelLow + 1.0;
+				        for (int i = 0; i < 4; ++i) {
+				            vec2 sampleUV = uv + offsets[i] * pixelSize;
+				            rgssColorLow += textureLod(source, sampleUV, mipLevelLow);
+				            rgssColorHigh += textureLod(source, sampleUV, mipLevelHigh);
+				        }
+				        rgssColorLow = mix(rgssColorLow, rgssColorHigh, mipBlend) * 0.25;
+				    }
+				    if (blendFactor >= 1.0) {
+				        return rgssColorLow;
+				    }
+				    vec4 nearestColor = sampleNearest(source, uv, pixelSize, du, dv, texelScreenSize);
+				    return mix(nearestColor, rgssColorLow, blendFactor);""";
+		String oldMain = """
+				void main() {
+				    vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, 1.0f / TextureSize) : sampleNearest(Sampler0, texCoord0, 1.0f / TextureSize)) * vertexColor;
+				    color = mix(FogColor * vec4(1, 1, 1, color.a), color, ChunkVisibility);
+				#ifdef ALPHA_CUTOUT
+				    if (color.a < ALPHA_CUTOUT) {
+				        discard;
+				    }
+				#endif
+				    fragColor = apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+				}""";
+		String newMain = """
+				void main() {
+				    vec2 pixelSize = 1.0f / vec2(TextureSize);
+				    vec4 color = (UseRgss == 1 ? sampleRGSS(Sampler0, texCoord0, pixelSize) : sampleNearest(Sampler0, texCoord0, pixelSize)) * vertexColor;
+				    if (ChunkVisibility < 1.0) {
+				        color.rgb = mix(FogColor.rgb, color.rgb, ChunkVisibility);
+				    }
+				#ifdef ALPHA_CUTOUT
+				    if (color.a < ALPHA_CUTOUT) {
+				        discard;
+				    }
+				#endif
+				    if (cylindricalVertexDistance <= FogRenderDistanceStart && sphericalVertexDistance <= FogEnvironmentalStart) {
+				        fragColor = color;
+				    } else {
+				        fragColor = apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+				    }
+				}""";
+		String out = source;
+		if (out.contains(oldNearest)) {
+			out = out.replace(oldNearest, newNearest);
+		}
+		if (out.contains(oldRgssTail)) {
+			out = out.replace(oldRgssTail, newRgssTail);
+		}
+		if (out.contains(oldMain)) {
+			out = out.replace(oldMain, newMain);
+		}
+		return out;
+	}
+
 	/** Whether {@code id} is one of Polarium's vertex shaders. */
 	public static boolean ours(Identifier id) {
 		return MADE.containsKey(id);

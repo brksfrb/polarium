@@ -85,7 +85,11 @@
 		"TextFeatureRendererMixin",
 		"CompiledSectionMeshMixin",
 		"UberGpuBufferMixin",
-		"GlProgramUniformCacheMixin"
+		"GlProgramUniformCacheMixin",
+		"BlockModelLighterMixin",
+		"BiomeColorCacheMixin",
+		"ColormapInvalidateMixin",
+		"ParticleLightMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

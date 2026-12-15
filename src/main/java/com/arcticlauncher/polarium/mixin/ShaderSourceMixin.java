@@ -25,6 +25,17 @@ abstract class ShaderSourceMixin {
 			cir.setReturnValue(ShaderSources.vertex(id, game -> getShader(game, ShaderType.VERTEX)));
 		}
 	}
+
+	@Inject(method = "getShader", at = @At("RETURN"), cancellable = true)
+	private void polarium$optFragment(Identifier id, ShaderType type, CallbackInfoReturnable<String> cir) {
+		if (type == ShaderType.FRAGMENT) {
+			String src = cir.getReturnValue();
+			String opt = ShaderSources.optimizeFragment(id, src);
+			if (opt != src) {
+				cir.setReturnValue(opt);
+			}
+		}
+	}
 }
 //#else
 @Mixin(targets = "net.minecraft.client.renderer.ShaderManager$CompilationCache")
@@ -37,6 +48,17 @@ abstract class ShaderSourceMixin {
 	private void polarium$ownShaders(Identifier id, ShaderType type, CallbackInfoReturnable<String> cir) {
 		if (type == ShaderType.VERTEX && ShaderSources.ours(id)) {
 			cir.setReturnValue(ShaderSources.vertex(id, game -> getShaderSource(game, ShaderType.VERTEX)));
+		}
+	}
+
+	@Inject(method = "getShaderSource", at = @At("RETURN"), cancellable = true)
+	private void polarium$optFragment(Identifier id, ShaderType type, CallbackInfoReturnable<String> cir) {
+		if (type == ShaderType.FRAGMENT) {
+			String src = cir.getReturnValue();
+			String opt = ShaderSources.optimizeFragment(id, src);
+			if (opt != src) {
+				cir.setReturnValue(opt);
+			}
 		}
 	}
 }

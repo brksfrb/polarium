@@ -39,7 +39,8 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 		}
 		if ((mixinClassName.endsWith(".LevelRendererChunkPrepMixin")
 				|| mixinClassName.endsWith(".CompiledSectionMeshMixin")
-				|| mixinClassName.endsWith(".UberGpuBufferMixin")) && skipsChunkPrep(isModLoaded("sodium"))) {
+				|| mixinClassName.endsWith(".UberGpuBufferMixin")
+				|| mixinClassName.endsWith(".BlockModelLighterMixin")) && skipsChunkPrep(isModLoaded("sodium"))) {
 			return false;
 		}
 		return !OFF;
