@@ -81,7 +81,8 @@
 		"EntityGetterCollisionMixin",
 		"InterpolationSkipMixin",
 		"FrustumAccess",
-		"EntityRendererCullMixin"
+		"EntityRendererCullMixin",
+		"TextFeatureRendererMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

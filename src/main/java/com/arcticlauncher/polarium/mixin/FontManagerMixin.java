@@ -16,6 +16,7 @@ abstract class FontManagerMixin {
 		//#if MC >= 26.2
 		com.arcticlauncher.polarium.SidebarCache.clear();
 		com.arcticlauncher.polarium.PreparedTexts.clear();
+		com.arcticlauncher.polarium.SignTextCache.clear();
 		//#endif
 	}
 }
