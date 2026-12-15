@@ -3,3 +3,11 @@ accessible class net/minecraft/client/render/block/BlockModelRenderer$AmbientOcc
 accessible method net/minecraft/client/render/block/BlockModelRenderer$AmbientOcclusionCalculator <init> (Lnet/minecraft/client/render/block/BlockModelRenderer;)V
 accessible method net/minecraft/client/render/block/BlockModelRenderer renderQuadsSmooth (Lnet/minecraft/world/BlockView;Lnet/minecraft/block/Block;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/client/render/BufferBuilder;Ljava/util/List;[FLjava/util/BitSet;Lnet/minecraft/client/render/block/BlockModelRenderer$AmbientOcclusionCalculator;)V
 accessible field net/minecraft/util/collection/Weighting$Weight weight I
+accessible field net/minecraft/client/render/ModelBox quads [Lnet/minecraft/client/util/TexturedQuad;
+accessible field net/minecraft/client/util/TexturedQuad field_1507 Z
+accessible field net/minecraft/client/font/TextRenderer characterWidths [I
+accessible field net/minecraft/client/font/TextRenderer colorCodes [I
+accessible field net/minecraft/client/font/TextRenderer fontTexture Lnet/minecraft/util/Identifier;
+accessible field net/minecraft/client/font/TextRenderer textureManager Lnet/minecraft/client/texture/TextureManager;
+accessible field net/minecraft/client/font/TextRenderer unicode Z
+accessible field net/minecraft/client/font/TextRenderer rightToLeft Z

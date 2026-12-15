@@ -31,7 +31,13 @@
 		"WeightingMixin",
 		"TextRendererBatchMixin",
 		"MinecraftClientLoopMixin",
-		"MinecraftServerQueueMixin"
+		"MinecraftServerQueueMixin",
+		"ItemRendererCacheMixin",
+		"ArmorFeatureRendererMixin",
+		"LivingEntityLabelMixin",
+		"EntityLightAllocMixin",
+		"EntityRendererLabelMixin",
+		"WorldRendererLabelMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

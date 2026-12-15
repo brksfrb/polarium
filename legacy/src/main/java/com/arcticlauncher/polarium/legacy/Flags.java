@@ -21,6 +21,13 @@ public final class Flags {
 	public static final boolean LIGHT_ALLOC = on("lightAlloc");
 	public static final boolean TEXT = on("text");
 	public static final boolean LOOP = on("loop");
+	public static final boolean ITEM_CACHE = on("itemCache");
+	public static final boolean ARMOR = on("armor");
+	public static final boolean LABELS = on("labels");
+	public static final boolean ENTITY_LIGHT = on("entityLight");
+	public static final boolean ARMOR_BATCH = on("armorBatch");
+	public static final boolean SHADOW_BATCH = on("shadowBatch");
+	public static final boolean LABEL_BATCH = on("labelBatch");
 	public static final boolean GL_ERRORS = Boolean.getBoolean("polarium.glErrors");
 
 	private Flags() {
@@ -41,6 +48,13 @@ public final class Flags {
 				+ " biomeColors=" + BIOME_COLORS
 				+ " occlusion=" + OCCLUSION
 				+ " lightAlloc=" + LIGHT_ALLOC
-				+ " text=" + TEXT + " loop=" + LOOP;
+				+ " text=" + TEXT + " loop=" + LOOP
+				+ " itemCache=" + ITEM_CACHE
+				+ " armor=" + ARMOR
+				+ " labels=" + LABELS
+				+ " entityLight=" + ENTITY_LIGHT
+				+ " armorBatch=" + ARMOR_BATCH
+				+ " shadowBatch=" + SHADOW_BATCH
+				+ " labelBatch=" + LABEL_BATCH;
 	}
 }

@@ -45,6 +45,11 @@ public final class LegacyBench {
 	private static long gcTimeStart;
 	private static boolean vsyncDisabled;
 	private static int flyStep;
+	private static final java.util.List<net.minecraft.entity.player.OtherClientPlayerEntity> pvpPlayers = new java.util.ArrayList<net.minecraft.entity.player.OtherClientPlayerEntity>();
+	private static boolean pvpSpawned;
+	private static boolean pvpBuilt;
+	private static long lastPvpTickNanos;
+	private static int pvpTickCount;
 
 	private LegacyBench() {
 	}
@@ -68,6 +73,151 @@ public final class LegacyBench {
 		net.minecraft.server.integrated.IntegratedServer srv = client.getServer();
 		if (srv != null) {
 			srv.getCommandManager().execute(srv, cmd.startsWith("/") ? cmd.substring(1) : cmd);
+		}
+	}
+
+
+	private static net.minecraft.item.ItemStack ench189(net.minecraft.item.Item item, net.minecraft.enchantment.Enchantment ench) {
+		net.minecraft.item.ItemStack st = new net.minecraft.item.ItemStack(item);
+		if (ench != null) {
+			st.addEnchantment(ench, 4);
+		}
+		return st;
+	}
+
+	private static void buildPvp(MinecraftClient client) {
+		net.minecraft.server.integrated.IntegratedServer srv = client.getServer();
+		if (srv == null) return;
+		srv.submit(() -> {
+			runCmd(client, "/gamerule doDaylightCycle false");
+			runCmd(client, "/time set 6000");
+			runCmd(client, "/weather clear 100000");
+			runCmd(client, "/fill -16 108 -18 16 108 16 minecraft:stonebrick");
+			runCmd(client, "/fill -9 108 -9 9 108 9 minecraft:obsidian");
+			runCmd(client, "/fill -16 109 -18 16 120 16 minecraft:air");
+			runCmd(client, "/fill -16 109 16 16 112 16 minecraft:stonebrick");
+			runCmd(client, "/fill -16 109 -18 -16 112 16 minecraft:stonebrick");
+			runCmd(client, "/fill 16 109 -18 16 112 16 minecraft:stonebrick");
+			// 15-line animated PvP sidebar scoreboard + belowName HP + teams
+			runCmd(client, "/scoreboard objectives add pvp_sb dummy BEDWARS_PVP");
+			runCmd(client, "/scoreboard objectives setdisplay sidebar pvp_sb");
+			String[] lines = {
+				"polarium.gg", "Mode:_Ranked", "Map:_Arena", "Players:_64/64",
+				"Kills:_14", "Deaths:_2", "Streak:_9", "Combo:_4_Hits",
+				"Red:_ALIVE", "Blue:_ALIVE", "Green:_ALIVE", "Yellow:_ALIVE",
+				"Event:_SuddenDeath", "Time:_04:20", "TPS:_20.0"
+			};
+			for (int i = 0; i < lines.length; i++) {
+				runCmd(client, "/scoreboard players set " + lines[i] + " pvp_sb " + (lines.length - i));
+			}
+			runCmd(client, "/scoreboard objectives add pvp_hp dummy HP");
+			runCmd(client, "/scoreboard objectives setdisplay belowName pvp_hp");
+			runCmd(client, "/scoreboard teams add pvp_red");
+			runCmd(client, "/scoreboard teams option pvp_red color red");
+			runCmd(client, "/scoreboard teams add pvp_blue");
+			runCmd(client, "/scoreboard teams option pvp_blue color aqua");
+			for (int i = 0; i < 64; i++) {
+				String fn = "Fighter" + i;
+				runCmd(client, "/scoreboard teams join " + ((i & 1) == 0 ? "pvp_red " : "pvp_blue ") + fn);
+				runCmd(client, "/scoreboard players set " + fn + " pvp_hp " + (12 + (i % 9)));
+			}
+			// 16 floating hologram armor stands (typical Hypixel / Bedwars / Practice server headers)
+			for (int i = 0; i < 16; i++) {
+				double hx = -10.5 + (i % 4) * 7.0;
+				double hz = -6.0 + (i / 4) * 6.0;
+				runCmd(client, "/summon ArmorStand " + hx + " 112.5 " + hz
+						+ " {Invisible:1b,NoGravity:1b,CustomNameVisible:1b,CustomName:\"Arena Zone " + (i + 1) + " - 20 HP\"}");
+			}
+			runCmd(client, "/tp @p 0 114 -16");
+		});
+	}
+
+	private static void spawnPvpClientEntities(MinecraftClient client) {
+		if (client.world == null) return;
+		pvpPlayers.clear();
+		// Give local player enchanted diamond sword in hotbar
+		client.player.inventory.setInvStack(0, ench189(net.minecraft.item.Items.DIAMOND_SWORD, net.minecraft.enchantment.Enchantment.SHARPNESS));
+		client.player.inventory.setInvStack(1, new net.minecraft.item.ItemStack(net.minecraft.item.Items.ENDER_PEARL, 16));
+		client.player.inventory.setInvStack(2, new net.minecraft.item.ItemStack(net.minecraft.item.Items.GOLDEN_APPLE, 32));
+		int cols = 8;
+		for (int i = 0; i < 64; i++) {
+			java.util.UUID id = java.util.UUID.nameUUIDFromBytes(("polarium-189-pvp-" + i).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			net.minecraft.entity.player.OtherClientPlayerEntity p = new net.minecraft.entity.player.OtherClientPlayerEntity(
+					client.world, new com.mojang.authlib.GameProfile(id, "Fighter" + i));
+			double px = ((i % cols) - (cols - 1) * 0.5) * 2.8;
+			double pz = -8.0 + (i / cols) * 2.8;
+			float pyaw = ((i & 1) == 0) ? 90f : -90f;
+			p.updatePositionAndAngles(px, 109.0, pz, pyaw, 0f);
+			boolean diamond = (i % 3 != 0);
+			p.inventory.armor[3] = ench189(diamond ? net.minecraft.item.Items.DIAMOND_HELMET : net.minecraft.item.Items.IRON_HELMET, net.minecraft.enchantment.Enchantment.PROTECTION);
+			p.inventory.armor[2] = ench189(diamond ? net.minecraft.item.Items.DIAMOND_CHESTPLATE : net.minecraft.item.Items.IRON_CHESTPLATE, net.minecraft.enchantment.Enchantment.PROTECTION);
+			p.inventory.armor[1] = ench189(diamond ? net.minecraft.item.Items.DIAMOND_LEGGINGS : net.minecraft.item.Items.IRON_LEGGINGS, net.minecraft.enchantment.Enchantment.PROTECTION);
+			p.inventory.armor[0] = ench189(diamond ? net.minecraft.item.Items.DIAMOND_BOOTS : net.minecraft.item.Items.IRON_BOOTS, net.minecraft.enchantment.Enchantment.PROTECTION);
+			p.inventory.main[0] = ench189((i % 4 == 0) ? net.minecraft.item.Items.BOW : net.minecraft.item.Items.DIAMOND_SWORD, net.minecraft.enchantment.Enchantment.SHARPNESS);
+			p.inventory.selectedSlot = 0;
+			client.world.addEntity(4_000_000 + i, p);
+			pvpPlayers.add(p);
+		}
+		// 80 dropped loot items (half enchanted)
+		net.minecraft.item.Item[] loot = {
+			net.minecraft.item.Items.DIAMOND_SWORD, net.minecraft.item.Items.GOLDEN_APPLE,
+			net.minecraft.item.Items.ENDER_PEARL, net.minecraft.item.Items.DIAMOND_CHESTPLATE,
+			net.minecraft.item.Items.DIAMOND_HELMET, net.minecraft.item.Items.BOW,
+			net.minecraft.item.Items.ARROW, net.minecraft.item.Items.POTION
+		};
+		for (int i = 0; i < 80; i++) {
+			double ix = -11.5 + (i % 10) * 2.5 + ((i & 1) * 0.3);
+			double iz = -9.5 + (i / 10) * 2.7;
+			net.minecraft.item.ItemStack st = ench189(loot[i % loot.length], (i & 1) == 0 ? net.minecraft.enchantment.Enchantment.SHARPNESS : null);
+			net.minecraft.entity.ItemEntity drop = new net.minecraft.entity.ItemEntity(client.world, ix, 109.4, iz, st);
+			drop.velocityX = 0;
+			drop.velocityY = 0;
+			drop.velocityZ = 0;
+			client.world.addEntity(4_100_000 + i, drop);
+		}
+		// 24 arrows in arena
+		for (int i = 0; i < 24; i++) {
+			double ax = -11.0 + (i % 6) * 4.4;
+			double az = -7.0 + (i / 6) * 4.8;
+			net.minecraft.entity.projectile.AbstractArrowEntity arr = new net.minecraft.entity.projectile.AbstractArrowEntity(client.world, ax, 109.2, az);
+			client.world.addEntity(4_200_000 + i, arr);
+		}
+	}
+
+	private static void tickPvp(MinecraftClient client, int t) {
+		if (client.world == null) return;
+		int cols = 8;
+		for (int i = 0; i < pvpPlayers.size(); i++) {
+			net.minecraft.entity.player.OtherClientPlayerEntity p = pvpPlayers.get(i);
+			double bx = ((i % cols) - (cols - 1) * 0.5) * 2.8;
+			double bz = -8.0 + (i / cols) * 2.8;
+			double a = t * 0.16 + i * 0.7;
+			double nx = bx + Math.cos(a) * 0.6;
+			double nz = bz + Math.sin(a) * 0.6;
+			double ny = 109.0 + Math.max(0.0, Math.sin(t * 0.25 + i)) * 0.65;
+			float pyaw = (float) Math.toDegrees(Math.atan2(-Math.cos(a), Math.sin(a)));
+			p.updateTrackedPositionAndAngles(nx, ny, nz, pyaw, 0f, 3, false);
+			p.headYaw = pyaw;
+			p.setSprinting(true);
+			if ((t + i) % 8 == 0) {
+				p.swingHand();
+			}
+			if ((t + i) % 20 == 0) {
+				p.hurtTime = 8;
+			}
+			// Spawn combat particles every tick (~1000-1400 live)
+			if (((t + i) & 1) == 0) {
+				double ox = ((i * 17 + t * 13) % 11 - 5) * 0.08;
+				double oz = ((i * 23 + t * 7) % 11 - 5) * 0.08;
+				switch ((t + i) % 6) {
+					case 0: client.world.addParticle(net.minecraft.client.particle.ParticleType.CRIT, nx, ny + 1.2, nz, ox, 0.22, oz); break;
+					case 1: client.world.addParticle(net.minecraft.client.particle.ParticleType.CRIT_MAGIC, nx, ny + 1.2, nz, ox, 0.2, oz); break;
+					case 2: client.world.addParticle(net.minecraft.client.particle.ParticleType.MOB_SPELL, nx, ny + 1.0, nz, 0.9, 0.2, 0.2); break;
+					case 3: client.world.addParticle(net.minecraft.client.particle.ParticleType.FIRE, nx, ny + 1.1, nz, ox * 0.4, 0.06, oz * 0.4); break;
+					case 4: client.world.addParticle(net.minecraft.client.particle.ParticleType.SMOKE, nx, ny + 1.3, nz, ox * 0.3, 0.07, oz * 0.3); break;
+					default: client.world.addParticle(net.minecraft.client.particle.ParticleType.EXPLOSION, nx, ny + 1.1, nz, ox * 0.3, 0.05, oz * 0.3); break;
+				}
+			}
 		}
 	}
 
@@ -161,7 +311,7 @@ public final class LegacyBench {
 		client.options.vsync = false;
 		client.options.maxFramerate = 260;
 		client.options.vbo = USE_VBO;
-		client.options.hudHidden = !HAND;
+		client.options.hudHidden = !HAND && !"pvp".equals(MODE);
 		client.options.pauseOnLostFocus = false;
 		client.player.abilities.allowFlying = true;
 		client.player.abilities.flying = true;
@@ -174,13 +324,17 @@ public final class LegacyBench {
 						runCmd(client, "gamerule doDaylightCycle false");
 						runCmd(client, "time set 6000");
 						runCmd(client, "weather clear 100000");
-						runCmd(client, "base".equals(MODE) ? "tp @p 0 111 -14" : ("fly".equals(MODE) ? "tp @p 0 105 0" : "tp @p 0 110 0"));
+						runCmd(client, "pvp".equals(MODE) ? "tp @p 0 114 -16" : ("base".equals(MODE) ? "tp @p 0 111 -14" : ("fly".equals(MODE) ? "tp @p 0 105 0" : "tp @p 0 110 0")));
 					});
 				}
 				teleported = now;
 			}
-			if ("base".equals(MODE) && frame == 150) {
+			if ("base".equals(MODE) && !pvpBuilt && teleported > 0 && now - teleported >= 4_000_000_000L) {
+				pvpBuilt = true;
 				buildBase(client);
+			} else if ("pvp".equals(MODE) && !pvpBuilt && teleported > 0 && now - teleported >= 4_000_000_000L) {
+				pvpBuilt = true;
+				buildPvp(client);
 			}
 			double targetY = "fly".equals(MODE) ? 100 : 105;
 			if (frame < 160 || now - teleported < SETTLE_NANOS || client.player.y < targetY) {
@@ -195,7 +349,19 @@ public final class LegacyBench {
 
 		float yaw;
 		float pitch;
-		if ("base".equals(MODE)) {
+		if ("pvp".equals(MODE)) {
+			if (!pvpSpawned) {
+				pvpSpawned = true;
+				spawnPvpClientEntities(client);
+			}
+			if (now - lastPvpTickNanos >= 50_000_000L) {
+				lastPvpTickNanos = now;
+				tickPvp(client, pvpTickCount++);
+			}
+			boolean shotFreeze = !SHOT.isEmpty() && phase == 2 && frame >= WARMUP_FRAMES - 40;
+			yaw = shotFreeze ? 0f : (float) (Math.sin(frame * 0.004) * 20.0);
+			pitch = 20f;
+		} else if ("base".equals(MODE)) {
 			yaw = 0f;
 			pitch = 14f;
 		} else if ("fly".equals(MODE)) {
@@ -226,7 +392,7 @@ public final class LegacyBench {
 		}
 
 		client.player.updatePositionAndAngles(x, y, z, yaw, pitch);
-		if ("base".equals(MODE) || (!SHOT.isEmpty() && phase == 2 && frame >= WARMUP_FRAMES - 60) || (FREEZE && phase >= 2)) {
+		if ("base".equals(MODE) || "pvp".equals(MODE) || (!SHOT.isEmpty() && phase == 2 && frame >= WARMUP_FRAMES - 60) || (FREEZE && phase >= 2)) {
 			client.player.prevYaw = yaw;
 			client.player.prevPitch = pitch;
 			client.player.prevX = x;
