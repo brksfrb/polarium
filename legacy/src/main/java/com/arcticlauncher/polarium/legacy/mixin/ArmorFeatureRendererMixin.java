@@ -1,6 +1,9 @@
 package com.arcticlauncher.polarium.legacy.mixin;
 
+import com.arcticlauncher.polarium.legacy.ArcticCompat;
 import com.arcticlauncher.polarium.legacy.ArmorBatcher;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.player.PlayerEntity;
 import com.arcticlauncher.polarium.legacy.Flags;
 import com.mojang.blaze3d.platform.GlStateManager;
 import java.util.EnumMap;
@@ -106,8 +109,12 @@ abstract class ArmorFeatureRendererMixin<T extends EntityModel> {
 		boolean l2 = a2 != null && a2.getMaterial() == ArmorItem.Material.LEATHER;
 		boolean l1 = a1 != null && a1.getMaterial() == ArmorItem.Material.LEATHER;
 
+		// Respect Arctic Client's Armor Hider (local player) and Mob Size (non-players).
+		boolean arcticSkipBatch = ArcticCompat.isArcticPresent()
+				&& (entity == MinecraftClient.getInstance().player
+						|| (!(entity instanceof PlayerEntity) && ArcticCompat.mobSizeOn()));
 		// Cross-entity batched fast path for non-leather armor + glint inside renderEntities
-		if (Flags.ARMOR_BATCH && ArmorBatcher.hasEntityTransform() && !this.combineTextures()
+		if (!arcticSkipBatch && Flags.ARMOR_BATCH && ArmorBatcher.hasEntityTransform() && !this.combineTextures()
 				&& ArmorBatcher.canBatch(first) && ArmorBatcher.canBatch(second)) {
 			EntityModel parent = this.renderer.getModel();
 			boolean hasFirst = (a4 != null && !l4) || (a3 != null && !l3) || (a1 != null && !l1);

@@ -1,5 +1,6 @@
 package com.arcticlauncher.polarium.legacy.mixin;
 
+import com.arcticlauncher.polarium.legacy.ArcticCompat;
 import com.arcticlauncher.polarium.legacy.Flags;
 import com.mojang.blaze3d.platform.GlStateManager;
 import net.minecraft.client.font.TextRenderer;
@@ -86,7 +87,7 @@ abstract class TextRendererBatchMixin {
 
 	@Inject(method = "draw(Ljava/lang/String;Z)V", at = @At("HEAD"), cancellable = true)
 	private void polarium$batchedDraw(String text, boolean shadow, CallbackInfo ci) {
-		if (!Flags.TEXT || this.unicode || this.rightToLeft || this.obfuscated || this.underline || this.strikethrough) return;
+		if (!Flags.TEXT || ArcticCompat.smoothFontOn() || this.unicode || this.rightToLeft || this.obfuscated || this.underline || this.strikethrough) return;
 		int len = text.length();
 		if (len == 0 || !polarium$canFastBatch(text)) return;
 		this.textureManager.bindTexture(this.fontTexture);

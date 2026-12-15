@@ -72,7 +72,7 @@ public final class LabelBatcher {
 	}
 
 	public static boolean canBatch(TextRenderer tr, String text) {
-		if (tr == null || tr.unicode || tr.rightToLeft || text == null || text.isEmpty()) return false;
+		if (tr == null || ArcticCompat.smoothFontOn() || tr.unicode || tr.rightToLeft || text == null || text.isEmpty()) return false;
 		int len = text.length();
 		for (int i = 0; i < len; i++) {
 			char c = text.charAt(i);
