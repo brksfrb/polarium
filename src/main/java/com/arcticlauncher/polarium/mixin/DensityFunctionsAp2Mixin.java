@@ -1,8 +1,9 @@
-//#if MC >= 26.1 && MC < 26.3
+//#if MC >= 26.2 && MC < 26.3
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.PolariumPools;
 import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -12,14 +13,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Pools the temporary {@code double[]} allocated by {@code DensityFunctions$Ap2.fillArray}
- * for {@code ADD} nodes (ordinal 0) using a reentrant thread-local stack (eliminates
+ * for {@code ADD} nodes using a reentrant thread-local stack (eliminates
  * >500 MB/15s of worldgen garbage during flying / chunk streaming).
  */
 @Mixin(targets = "net.minecraft.world.level.levelgen.DensityFunctions$Ap2")
 abstract class DensityFunctionsAp2Mixin {
 	@Shadow
 	@Final
-	private Enum<?> type;
+	private DensityFunctions.TwoArgumentSimpleFunction.Type type;
 
 	@Shadow
 	@Final
@@ -31,7 +32,7 @@ abstract class DensityFunctionsAp2Mixin {
 
 	@Inject(method = "fillArray", at = @At("HEAD"), cancellable = true)
 	private void polarium$pooledAddFill(double[] array, DensityFunction.ContextProvider context, CallbackInfo ci) {
-		if (this.type.ordinal() == 0) { // TwoArgumentSimpleFunction.Type.ADD
+		if (this.type == DensityFunctions.TwoArgumentSimpleFunction.Type.ADD) {
 			this.argument1.fillArray(array, context);
 			double[] tmp = PolariumPools.borrowDouble(array.length);
 			try {
