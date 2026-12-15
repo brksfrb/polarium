@@ -4,13 +4,12 @@ package com.arcticlauncher.polarium.gpu;
 //#if MC >= 26.4
 import com.arcticlauncher.polarium.mixin.RenderSetupAccess;
 import com.arcticlauncher.polarium.mixin.RenderTypeAccess;
-import com.mojang.blaze3d.pipeline.PipelineCache;
-import com.mojang.blaze3d.pipeline.ShaderSource;
 import com.mojang.renderpearl.api.pipeline.RenderPassLayout.Subpass;
 import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.oit.OitStage;
-//#elif MC >= 26.3
-import com.mojang.renderpearl.api.pipeline.ShaderSource;
+//#endif
+//#if MC >= 26.3
+import com.mojang.blaze3d.pipeline.PipelineCache;
 //#endif
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
@@ -81,14 +80,45 @@ final class InstancedPipelines {
 		//#endif
 			this.pipeline = pipeline;
 			this.compile = new AsyncCompile<>(new AsyncCompile.Compiler<>() {
+				//#if MC >= 26.3
+				private PipelineCache cache;
+
 				@Override
 				public CompletableFuture<Supplier<CompiledRenderPipeline>> start() {
+					cache = activeCache();
+					return ((PipelineShaders) cache).polarium$compile(source ->
+							//#if MC >= 26.4
+							RenderSystem.getPipelineBuilder().compilePipeline(pipeline, subpass, source, net.minecraft.util.Util.backgroundExecutor()))
+							//#else
+							RenderSystem.getDevice().compilePipeline(pipeline, source, net.minecraft.util.Util.backgroundExecutor()))
+							//#endif
+							.thenApply(pending -> pending::finishCompile);
+				}
+
+				@Override
+				public boolean isCurrent() {
+					return cache == activeCache();
+				}
+
+				@Override
+				public void publish(CompiledRenderPipeline compiled) {
 					//#if MC >= 26.4
-					return InstancedPipelines.start(pipeline, subpass);
+					cache.insert(new PipelineCache.Key(pipeline, subpass), compiled);
 					//#else
-					return InstancedPipelines.start(pipeline);
+					cache.insert(pipeline, compiled);
 					//#endif
 				}
+
+				@Override
+				public void discard(CompiledRenderPipeline compiled) {
+					compiled.close();
+				}
+				//#else
+				@Override
+				public CompletableFuture<Supplier<CompiledRenderPipeline>> start() {
+					return InstancedPipelines.start(pipeline);
+				}
+				//#endif
 
 				@Override
 				public boolean isClosed(CompiledRenderPipeline compiled) {
@@ -284,48 +314,11 @@ final class InstancedPipelines {
 		return entry != null ? entry.compile.advance() : null;
 	}
 
-	/**
-	 * Starts compiling the twin as the game's pipeline cache would (RenderSystem.getCompiledPipeline),
-	 * but without its join(): the shaders are made on the game's background threads, and the
-	 * result is finished (on the render thread) and handed to the cache once they're done.
-	 */
-	//#if MC >= 26.4
-	private static CompletableFuture<Supplier<CompiledRenderPipeline>> start(RenderPipeline twin, Subpass subpass) {
-	//#else
-	private static CompletableFuture<Supplier<CompiledRenderPipeline>> start(RenderPipeline twin) {
-	//#endif
-		com.mojang.blaze3d.pipeline.PipelineCache cache = activeCache();
-		ShaderSource source;
-		try {
-			source = (ShaderSource) shaderSourceField().get(cache);
-		} catch (ReflectiveOperationException e) {
-			throw new IllegalStateException("can't read the pipeline cache's shaders", e);
-		}
-		//#if MC >= 26.4
-		return RenderSystem.getPipelineBuilder().compilePipeline(twin, subpass, source, net.minecraft.util.Util.backgroundExecutor())
-		//#else
-		return RenderSystem.getDevice().compilePipeline(twin, source, net.minecraft.util.Util.backgroundExecutor())
-		//#endif
-				.thenApply(pending -> () -> {
-					CompiledRenderPipeline compiled = pending.finishCompile();
-					if (compiled != null) {
-						// The cache owns it from here: a reload closes it (and the twin compiles again).
-						//#if MC >= 26.4
-						activeCache().insert(new PipelineCache.Key(twin, subpass), compiled);
-						//#else
-						activeCache().insert(twin, compiled);
-						//#endif
-					}
-					return compiled;
-				});
-	}
-
 	private static java.lang.reflect.@Nullable Field currentCache;
 	private static java.lang.reflect.@Nullable Field fallbackCache;
-	private static java.lang.reflect.@Nullable Field shaderSource;
 
 	/** The cache RenderSystem.getCompiledPipeline looks in first. */
-	private static com.mojang.blaze3d.pipeline.PipelineCache activeCache() {
+	private static PipelineCache activeCache() {
 		try {
 			if (currentCache == null || fallbackCache == null) {
 				java.lang.reflect.Field current = RenderSystem.class.getDeclaredField("currentPipelineCache");
@@ -342,20 +335,12 @@ final class InstancedPipelines {
 			if (cache == null) {
 				throw new IllegalStateException("no pipeline cache yet");
 			}
-			return (com.mojang.blaze3d.pipeline.PipelineCache) cache;
+			return (PipelineCache) cache;
 		} catch (ReflectiveOperationException e) {
 			throw new IllegalStateException("can't find the game's pipeline cache", e);
 		}
 	}
 
-	private static java.lang.reflect.Field shaderSourceField() throws NoSuchFieldException {
-		if (shaderSource == null) {
-			java.lang.reflect.Field found = com.mojang.blaze3d.pipeline.PipelineCache.class.getDeclaredField("shaderSource");
-			found.setAccessible(true);
-			shaderSource = found;
-		}
-		return shaderSource;
-	}
 	//#else
 	/** 26.2 compiles at once, on this thread (no future to wait on): finished the moment it's started. */
 	private static CompletableFuture<Supplier<CompiledRenderPipeline>> start(RenderPipeline twin) {
