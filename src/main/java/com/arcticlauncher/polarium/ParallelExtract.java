@@ -31,12 +31,12 @@ public final class ParallelExtract {
 	private static final int PARALLEL_MIN = 48;
 	private static final Map<Class<?>, Boolean> TRUSTED = new ConcurrentHashMap<>();
 	/**
-	 * Entity Model Features and Figura keep what they work out for an entity
-	 * in shared places while making its state. Entity Texture Features alone
-	 * only notes which entity a state is of (checked: 7.2), safe on any thread.
+	 * Not with a mod that keeps shared things of its own while a state is made
+	 * (see {@link SharedStateMods}). Entity Texture Features alone only notes
+	 * which entity a state is of (checked: 7.2), safe on any thread.
 	 */
 	private static volatile boolean enabled = !"false".equals(System.getProperty("polarium.parallelExtract"))
-			&& !loaded("entity_model_features", "figura");
+			&& !SharedStateMods.any(id -> FabricLoader.getInstance().isModLoaded(id));
 	private static boolean announced;
 	/** How many entities the last frame drew (for the benchmark). */
 	public static volatile int lastDrawn;
