@@ -35,6 +35,13 @@ final class AsyncCompile<C> {
 		 */
 		CompletableFuture<? extends Supplier<? extends C>> start();
 
+		/** Whether the cache that supplied the shaders is still active (render thread). */
+		default boolean isCurrent() { return true; }
+
+		/** Hand the result to its cache, or free it if a reload replaced the cache. */
+		default void publish(C result) {}
+		default void discard(C result) {}
+
 		/** Whether a compiled result was freed since (a resource reload clears the game's pipeline cache). */
 		boolean isClosed(C compiled);
 	}
@@ -99,22 +106,35 @@ final class AsyncCompile<C> {
 			return;
 		}
 		pending = null;
-		Supplier<? extends C> finish;
+		C result = null;
+		Throwable failure = null;
 		try {
-			finish = future.getNow(null);
-		} catch (CompletionException | CancellationException e) {
-			fail(e.getCause() != null ? e.getCause() : e);
-			return;
-		}
-		C result;
-		try {
+			Supplier<? extends C> finish = future.getNow(null);
+			// Even a stale pending pipeline must be finished to release its backend resources.
 			result = finish != null ? finish.get() : null;
+		} catch (CompletionException | CancellationException e) {
+			failure = e.getCause() != null ? e.getCause() : e;
+		} catch (RuntimeException | LinkageError e) {
+			failure = e;
+		}
+		try {
+			if (!compiler.isCurrent()) {
+				if (result != null) {
+					compiler.discard(result);
+				}
+				// A failure with the old shaders says nothing about the replacement shaders.
+				state = State.NEW;
+				return;
+			}
+			if (result != null) {
+				compiler.publish(result);
+			}
 		} catch (RuntimeException | LinkageError e) {
 			fail(e);
 			return;
 		}
 		if (result == null) {
-			fail(null);
+			fail(failure);
 			return;
 		}
 		compiled = result;

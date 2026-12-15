@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.0
+
+- **Minecraft 26.4.** Instanced entity, item and block draws use the game's
+  new pipeline providers and compile in the background for each render
+  subpass. Chests and other models that use atlas sprites keep their own
+  texture coordinates. The skin atlas and optional map atlas now copy
+  textures through RenderPearl. As on 26.3, Minecraft draws name tags and
+  items with translucent parts.
+
 ## 0.32.1
 
 - Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.

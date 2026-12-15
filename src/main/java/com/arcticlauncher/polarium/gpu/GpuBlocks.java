@@ -48,14 +48,15 @@ public final class GpuBlocks {
 			return false;
 		}
 		RenderType type = submit.renderType();
-		if (type.hasBlending() || !InstancedPipelines.supports(type.pipeline(), ITEM_SHADER)) {
+		var pipeline = InstancedPipelines.pipeline(type);
+		if (type.hasBlending() || !InstancedPipelines.supports(pipeline, ITEM_SHADER)) {
 			if (!loggedUnsupported) {
 				loggedUnsupported = true;
 				LOG.info("Block models with the render type {} stay on the game's path", type);
 			}
 			return false;
 		}
-		if (!InstancedPipelines.ready(type.pipeline(), ItemMesh.SHADER)) {
+		if (!InstancedPipelines.ready(pipeline, ItemMesh.SHADER)) {
 			// Still compiling (or it can't): the game draws it meanwhile.
 			return false;
 		}

@@ -47,7 +47,7 @@ Players walking about with their own skins, armor, held items and name tags, all
 
 | Minecraft | Fabric Loader | What's in |
 | --- | --- | --- |
-| 26.3 | 0.16.9+ | everything but GPU name tags (name tags are drawn the game's way) |
+| 26.4, 26.3 | 0.16.9+ | everything but GPU name tags (name tags are drawn the game's way) |
 | 26.2 | 0.16.9+ | everything |
 | 26.1.2 | 0.16.9+ | the CPU side (parallel ticks and render states, kept states); the GPU path is being ported |
 | 1.21.11, 1.16.5 | 0.16.9+ | ZIP resource packs and datapacks |
@@ -94,13 +94,14 @@ time goes.
 
 ```
 ./gradlew build                                  # Minecraft 26.2
+./gradlew build -Pminecraft_version=26.4
 ./gradlew build -Pminecraft_version=26.1.2
 ./gradlew -p legacy build -Pminecraft_version=1.8.9
 ```
 
 The jar lands in `build/libs/`. Code that differs between Minecraft versions
 sits in `//#if MC >= 26.2 … //#else … //#endif` blocks, resolved at build time.
-`python mixcheck.py 26.2 26.1.2` checks every mixin target against those
+`python mixcheck.py 26.4 26.3 26.2 26.1.2` checks every mixin target against those
 versions without starting the game.
 
 ## License

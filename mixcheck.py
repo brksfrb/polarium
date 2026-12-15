@@ -24,6 +24,12 @@ JAVAP = os.path.join(os.environ.get("JAVA_HOME", ""), "bin", "javap")
 LOOM = os.path.expanduser("~/.gradle/caches/fabric-loom/minecraftMaven/net/minecraft")
 # javap only lists declared members. Bound the search for inherited members.
 MAX_SUPERS = 6
+METHOD = re.compile(r'\bmethod\s*=\s*("[^"]*"|\w+|\{[^}]*\})')
+
+
+def resolve_selector(token, consts):
+    """A quoted method selector or a local String constant."""
+    return token[1:-1] if token.startswith('"') else consts.get(token)
 
 
 def jar_for(version):
@@ -142,14 +148,14 @@ def check(version):
         if not jar.members(cls):
             problems.append(f"{f}: target class missing {cls}")
             continue
-        consts = dict(re.findall(r'String (\w+) = "([^"]+)"', src))
-        methods = re.findall(r'method\s*=\s*"([^"]+)"', src)
-        for grp in re.findall(r"method\s*=\s*\{([^}]+)\}", src):
-            methods += re.findall(r'"([^"]+)"', grp)
-        for t in methods:
-            name = t.split("(")[0]
-            if not jar.has_member(cls, name):
-                problems.append(f"{f}: method {t} missing in {cls}")
+        consts = dict(re.findall(r'\bString\s+(\w+)\s*=\s*"([^"]*)"\s*;', src))
+        for value in METHOD.findall(src):
+            for token in re.findall(r'"[^"]*"|\w+', value):
+                method = resolve_selector(token, consts)
+                if method is None:
+                    problems.append(f"{f}: unresolved method selector {token}")
+                elif not jar.has_member(cls, method.split("(")[0]):
+                    problems.append(f"{f}: method {method} missing in {cls}")
         for acc in re.findall(r'@(?:Accessor|Invoker)\("(\w+)"\)', src):
             if not jar.has_member(cls, acc):
                 problems.append(f"{f}: member {acc} missing in {cls}")
@@ -167,31 +173,35 @@ def check(version):
                 problems.append(f"{f}: target {owner}.{name} missing")
         for ann in re.finditer(r"@(?:Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|WrapOperation)\((.*?)\)\n\s*(?://[^\n]*\n\s*)*(?:private|public|protected)([^{;]*)", src, re.S):
             a = ann.group(1)
-            mm = re.search(r'method\s*=\s*(?:"([^"]+)"|(\w+))', a)
+            mm = METHOD.search(a)
+            method = resolve_selector(mm.group(1), consts) if mm else None
+            if not method:
+                continue
             # @Local(argsOnly = true) needs the hooked method to take an argument of that type.
             for arg in re.findall(r"@Local\(argsOnly\s*=\s*true\)\s*(?:final\s+)?([\w.$]+)", ann.group(2)):
-                if not mm:
-                    break
-                hooked = (mm.group(1) or consts.get(mm.group(2), "?")).split("(")[0]
+                hooked = method.split("(")[0]
                 simple = arg.split(".")[-1]
                 params = [p for c in jar.hierarchy(cls)
                           for p in re.findall(r"\n  [^\n]*[ .]" + re.escape(hooked) + r"\(([^)]*)\)", jar.members(c))]
                 if params and not any(re.search(r"(^|[.$ ,])" + re.escape(simple) + r"($|[ ,])", p) for p in params):
                     problems.append(f"{f}: {hooked} takes no {simple} argument (@Local argsOnly)")
             tm = re.search(r'value\s*=\s*"INVOKE"[^)]*?target\s*=\s*(?:"([^"]+)"|(\w+))', a, re.S)
-            if not mm or not tm:
+            if not tm:
                 continue
-            method = mm.group(1) or consts.get(mm.group(2), "?")
             invoke = tm.group(1) or consts.get(tm.group(2), "?")
             tn = re.match(r"L([\w/$]+);([\w<>$]+)(\(.*)", invoke)
             if not tn:
                 continue
-            _, name, desc = tn.groups()
+            owner, name, desc = tn.groups()
             body = jar.body(cls, method)
             # javap quotes constructor names: Owner."<init>":(...)V
             called = r'"?' + re.escape(name) + r'"?:' + re.escape(desc)
-            if body and not re.search(r"[./]" + called, body) and not re.search(r"Method " + called, body):
-                problems.append(f"{f}: {method} never calls {name}{desc}")
+            # javap omits the owner on calls to the class itself. Another class's
+            # update() in the same method must not hide a changed Gui.update signature.
+            qualified = re.escape(owner) + r"\." + called
+            local = owner.replace("/", ".") == cls and re.search(r"Method " + called, body)
+            if body and not re.search(qualified, body) and not local:
+                problems.append(f"{f}: {method} never calls {owner}.{name}{desc}")
     problems = list(dict.fromkeys(problems))
     for p in problems:
         print(f"{version}: {p}")

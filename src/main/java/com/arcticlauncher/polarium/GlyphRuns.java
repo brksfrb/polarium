@@ -133,7 +133,11 @@ public final class GlyphRuns {
 		}
 
 		@Override
+		//#if MC >= 26.4
+		public net.minecraft.client.gui.GuiPipeline guiPipeline() {
+		//#else
 		public RenderPipeline guiPipeline() {
+		//#endif
 			return null;
 		}
 

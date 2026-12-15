@@ -135,7 +135,11 @@ public final class NameTagCache {
 	}
 
 	private static boolean isObfuscated(Component text) {
+		//#if MC >= 26.4
+		return text.visit((style, content) -> style.isObfuscated() ? Optional.of(Boolean.TRUE) : Optional.empty(), Boolean.TRUE, Style.EMPTY)
+		//#else
 		return text.visit((style, content) -> style.isObfuscated() ? Optional.of(Boolean.TRUE) : Optional.empty(), Style.EMPTY)
+		//#endif
 				.isPresent();
 	}
 }

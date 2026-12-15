@@ -125,6 +125,12 @@ def renames = atLeast('26.3') ? [
 		'com.mojang.blaze3d.textures.@'                  : 'com.mojang.renderpearl.api.textures.@',
 ] : [:]
 
+// 26.4 keeps the game-facing pipeline and vertex layout in Blaze3D.
+if (atLeast('26.4')) {
+	renames.remove('com.mojang.blaze3d.pipeline.RenderPipeline')
+	renames.remove('com.mojang.blaze3d.vertex.VertexFormat')
+}
+
 /** Whole names only: GpuBuffer must not catch GpuBufferSlice. Mixin targets name them as paths (a/b/C) too. */
 def applyRenames = { String text ->
 	def both = renames + renames.findAll { k, v -> !k.endsWith('@') }.collectEntries { k, v -> [(k.replace('.', '/')): v.replace('.', '/')] }
@@ -190,7 +196,8 @@ def javaVersion = atLeast('26.1') ? 25 : atLeast('1.20.5') ? 21 : atLeast('1.18'
 // The Minecraft versions this jar loads on (-Pcovers=26.1,26.1.1,26.1.2,
 // from targets.json); just the built version by default.
 def covers = (project.findProperty('covers') ?: mc).tokenize(',')
-def minecraftRange = '[' + covers.collect { '"' + it.trim() + '"' }.join(', ') + ']'
+// Keep the source manifest valid JSON for Loom, including before expansion.
+def minecraftRange = covers.collect { it.trim() }.join('", "')
 
 // The oldest Fabric Loader that can actually load this jar: Polarium needs
 // nothing newer than the loader's bundled Mixin and MixinExtras (0.16.9 has
