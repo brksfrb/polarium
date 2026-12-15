@@ -89,7 +89,8 @@
 		"BlockModelLighterMixin",
 		"BiomeColorCacheMixin",
 		"ColormapInvalidateMixin",
-		"ParticleLightMixin"
+		"ParticleLightMixin",
+		"BiomeColorsMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

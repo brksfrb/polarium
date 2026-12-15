@@ -57,7 +57,8 @@ public final class SignTextCache {
 		int bg = submit.backgroundColor();
 		int outlineColor = submit.outlineColor();
 		int gen = generation;
-		int base = (mix(System.identityHashCode(seq)) & MASK) << 1;
+		int h = System.identityHashCode(seq) ^ (Float.floatToIntBits(y) * 31) ^ (Float.floatToIntBits(x) * 17) ^ (color * 13) ^ (outlineColor * 7);
+		int base = (mix(h) & MASK) << 1;
 
 		Entry e0 = TABLE[base];
 		if (e0 != null && e0.matches(seq, x, y, color, dropShadow, bg, outlineColor, gen)) {

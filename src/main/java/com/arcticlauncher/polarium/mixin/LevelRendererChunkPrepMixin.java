@@ -84,6 +84,13 @@ abstract class LevelRendererChunkPrepMixin {
 	private final ArrayList<DynamicUniforms.ChunkSectionInfo> polarium$sectionInfos = new ArrayList<>();
 
 	@Unique
+	private final int[] polarium$lastBatchKeys = new int[POLARIUM$LAYERS.length];
+
+	@Unique
+	@SuppressWarnings("unchecked")
+	private final List<RenderPass.Draw<GpuBufferSlice[]>>[] polarium$lastBatchLists = new List[POLARIUM$LAYERS.length];
+
+	@Unique
 	private static int[] polarium$vertexSizes() {
 		int[] sizes = new int[POLARIUM$LAYERS.length];
 		for (int i = 0; i < POLARIUM$LAYERS.length; i++) {
@@ -154,6 +161,10 @@ abstract class LevelRendererChunkPrepMixin {
 			long now = Util.getMillis();
 			ChunkSectionLayer[] layers = POLARIUM$LAYERS;
 			int[] vertexSizes = POLARIUM$VERTEX_SIZES;
+			int[] lastKeys = polarium$lastBatchKeys;
+			List<RenderPass.Draw<GpuBufferSlice[]>>[] lastLists = polarium$lastBatchLists;
+			Arrays.fill(lastKeys, Integer.MIN_VALUE);
+			Arrays.fill(lastLists, null);
 			ObjectArrayList<SectionRenderDispatcher.RenderSection> visible = this.visibleSections;
 			int visibleCount = visible.size();
 
@@ -226,13 +237,18 @@ abstract class LevelRendererChunkPrepMixin {
 							firstIndex = (int) (slice.indexBufferOffset() / indexType.bytes);
 						}
 						int baseVertex = (int) (slice.vertexBufferOffset() / vertexSizes[li]);
-						Int2ObjectOpenHashMap<List<RenderPass.Draw<GpuBufferSlice[]>>> byKey = drawGroups.get(layer);
-						List<RenderPass.Draw<GpuBufferSlice[]>> list = byKey.get(batchKey);
-						if (list == null) {
-							list = polarium$listPool.isEmpty()
-									? new ArrayList<>(64)
-									: polarium$listPool.remove(polarium$listPool.size() - 1);
-							byKey.put(batchKey, list);
+						List<RenderPass.Draw<GpuBufferSlice[]>> list = lastLists[li];
+						if (list == null || lastKeys[li] != batchKey) {
+							Int2ObjectOpenHashMap<List<RenderPass.Draw<GpuBufferSlice[]>>> byKey = drawGroups.get(layer);
+							list = byKey.get(batchKey);
+							if (list == null) {
+								list = polarium$listPool.isEmpty()
+										? new ArrayList<>(64)
+										: polarium$listPool.remove(polarium$listPool.size() - 1);
+								byKey.put(batchKey, list);
+							}
+							lastKeys[li] = batchKey;
+							lastLists[li] = list;
 						}
 						list.add(new RenderPass.Draw<>(0, vertexBuffer, indexBuffer, indexType, firstIndex, draw.indexCount(), baseVertex, uploader));
 					}

@@ -1,20 +1,36 @@
 package com.arcticlauncher.polarium.mixin;
 
+import com.arcticlauncher.polarium.BiomeColorCacheAccess;
 import com.arcticlauncher.polarium.BiomeColorGen;
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSpecialEffects;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 
 /**
- * Caches primitive {@code int} foliage, dry-foliage, and base-grass colors on
- * each immutable {@link Biome}, eliminating {@code Optional.orElseGet} lambda
- * and {@code Integer} boxing allocations on every leaf/grass block during chunk
- * meshing. Automatically refreshes when resource packs reload colormaps.
+ * Stores per-{@link Biome} primitive {@code int} foliage, dry-foliage, and
+ * base-grass color caches (invalidated on resource-pack colormap reload via
+ * {@link BiomeColorGen}). On first miss delegates to vanilla methods so any
+ * mod hooking {@code Biome} color getters is preserved, with zero allocations
+ * on hits.
  */
 @Mixin(Biome.class)
-abstract class BiomeColorCacheMixin {
+abstract class BiomeColorCacheMixin implements BiomeColorCacheAccess {
+	@Shadow
+	@Final
+	private BiomeSpecialEffects specialEffects;
+
+	@Shadow
+	public abstract int getFoliageColor();
+
+	@Shadow
+	public abstract int getDryFoliageColor();
+
+	@Shadow
+	protected abstract int getBaseGrassColor();
+
 	@Unique
 	private int polarium$foliageGen;
 	@Unique
@@ -30,39 +46,41 @@ abstract class BiomeColorCacheMixin {
 	@Unique
 	private int polarium$baseGrassColor;
 
-	@WrapMethod(method = "getFoliageColor")
-	private int polarium$cachedFoliageColor(Operation<Integer> original) {
+	@Override
+	public int polarium$foliageColor() {
 		int gen = BiomeColorGen.current();
 		if (polarium$foliageGen == gen) {
 			return polarium$foliageColor;
 		}
-		int color = original.call();
+		int color = this.getFoliageColor();
 		polarium$foliageColor = color;
 		polarium$foliageGen = gen;
 		return color;
 	}
 
-	@WrapMethod(method = "getDryFoliageColor")
-	private int polarium$cachedDryFoliageColor(Operation<Integer> original) {
+	@Override
+	public int polarium$dryFoliageColor() {
 		int gen = BiomeColorGen.current();
 		if (polarium$dryFoliageGen == gen) {
 			return polarium$dryFoliageColor;
 		}
-		int color = original.call();
+		int color = this.getDryFoliageColor();
 		polarium$dryFoliageColor = color;
 		polarium$dryFoliageGen = gen;
 		return color;
 	}
 
-	@WrapMethod(method = "getBaseGrassColor")
-	private int polarium$cachedBaseGrassColor(Operation<Integer> original) {
+	@Override
+	public int polarium$grassColor(double x, double z) {
 		int gen = BiomeColorGen.current();
+		int base;
 		if (polarium$grassGen == gen) {
-			return polarium$baseGrassColor;
+			base = polarium$baseGrassColor;
+		} else {
+			base = this.getBaseGrassColor();
+			polarium$baseGrassColor = base;
+			polarium$grassGen = gen;
 		}
-		int color = original.call();
-		polarium$baseGrassColor = color;
-		polarium$grassGen = gen;
-		return color;
+		return this.specialEffects.grassColorModifier().modifyColor(x, z, base);
 	}
 }

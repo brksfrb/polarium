@@ -147,10 +147,24 @@ final class InstancedPipelines {
 	 * needs): until then the game draws it its own way. Starts its compile if new; never waits.
 	 */
 	static boolean ready(RenderPipeline original, Identifier vertexShader) {
+		Map<Identifier, Twin> twins = TWINS.get(original);
+		if (twins != null) {
+			Twin twin = twins.get(vertexShader);
+			if (twin != null) {
+				return twin.ready();
+			}
+		}
 		return ready(original, vertexShader, ModelMesh.FORMAT, INSTANCES);
 	}
 
 	static boolean ready(RenderPipeline original, Identifier vertexShader, VertexFormat format, BindGroupLayout layout) {
+		Map<Identifier, Twin> twins = TWINS.get(original);
+		if (twins != null) {
+			Twin twin = twins.get(vertexShader);
+			if (twin != null) {
+				return twin.ready();
+			}
+		}
 		return ready(original, vertexShader, layout, format);
 	}
 

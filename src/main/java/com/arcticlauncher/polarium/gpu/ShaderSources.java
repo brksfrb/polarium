@@ -25,6 +25,7 @@ public final class ShaderSources {
 	private static final java.util.Map<Identifier, Made> MADE = java.util.Map.of(
 			ModelMesh.SHADER, new Made(Identifier.withDefaultNamespace("core/entity"), "/polarium/entity_instanced.glsl"),
 			ItemMesh.SHADER, new Made(Identifier.withDefaultNamespace("core/item"), "/polarium/item_instanced.glsl"),
+			ItemMesh.ENTITY_SHADER, new Made(Identifier.withDefaultNamespace("core/entity"), "/polarium/item_instanced.glsl"),
 			GpuText.TEXT_SHADER, new Made(Identifier.withDefaultNamespace("core/text"), "/polarium/text_pooled.glsl"),
 			GpuText.BACKGROUND_SHADER, new Made(Identifier.withDefaultNamespace("core/text_background"), "/polarium/text_background_pooled.glsl"));
 	/** The game's vertex inputs that Polarium supplies (as minecraft_Position, …). */

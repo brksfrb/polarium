@@ -28,6 +28,7 @@ public final class GpuBlocks {
 	/** Off with -Dpolarium.blocks=false: block models stay on the game's path. */
 	private static final boolean ON = !"false".equals(System.getProperty("polarium.blocks"));
 	private static final Identifier ITEM_SHADER = Identifier.withDefaultNamespace("core/item");
+	private static final Identifier ENTITY_SHADER = Identifier.withDefaultNamespace("core/entity");
 	private static final Direction[] DIRECTIONS = Direction.values();
 	/** More distinct models than this in use (models rebuilt every frame by a mod, say) and new ones stay on the game's path. */
 	private static final int MAX_MODELS = 512;
@@ -48,19 +49,29 @@ public final class GpuBlocks {
 			return false;
 		}
 		RenderType type = submit.renderType();
-		if (type.hasBlending() || !InstancedPipelines.supports(type.pipeline(), ITEM_SHADER)) {
+		Identifier shader;
+		if (type.hasBlending()) {
+			shader = null;
+		} else if (InstancedPipelines.supports(type.pipeline(), ITEM_SHADER)) {
+			shader = ItemMesh.SHADER;
+		} else if (InstancedPipelines.supports(type.pipeline(), ENTITY_SHADER)) {
+			shader = ItemMesh.ENTITY_SHADER;
+		} else {
+			shader = null;
+		}
+		if (shader == null) {
 			if (!loggedUnsupported) {
 				loggedUnsupported = true;
 				LOG.info("Block models with the render type {} stay on the game's path", type);
 			}
 			return false;
 		}
-		if (!InstancedPipelines.ready(type.pipeline(), ItemMesh.SHADER)) {
+		if (!InstancedPipelines.ready(type.pipeline(), shader)) {
 			// Still compiling (or it can't): the game draws it meanwhile.
 			return false;
 		}
 		try {
-			ItemMesh mesh = mesh(submit.modelParts(), type);
+			ItemMesh mesh = mesh(submit.modelParts(), type, shader);
 			if (mesh == null) {
 				return false;
 			}
@@ -85,7 +96,7 @@ public final class GpuBlocks {
 		}
 	}
 
-	private ItemMesh mesh(List<BlockStateModelPart> parts, RenderType type) {
+	private ItemMesh mesh(List<BlockStateModelPart> parts, RenderType type, Identifier shader) {
 		probe.look(parts, type);
 		if (meshes.containsKey(probe)) {
 			return meshes.get(probe);
@@ -93,14 +104,14 @@ public final class GpuBlocks {
 		if (meshes.size() >= MAX_MODELS) {
 			return null;
 		}
-		ItemMesh built = build(parts, type);
+		ItemMesh built = build(parts, type, shader);
 		LOG.info("A block model ({} parts) is drawn on the GPU: {}", parts.size(), built != null ? built.vertexCount / 4 + " quads" : "no, it stays on the game's path");
 		meshes.put(new PartsKey(parts.toArray(new BlockStateModelPart[0]), type, probe.hash), built);
 		return built;
 	}
 
 	/** The parts' quads in the order the game puts them (per part: each side, then the unculled ones), as one mesh; null if any can't be drawn. */
-	private static ItemMesh build(List<BlockStateModelPart> parts, RenderType type) {
+	private static ItemMesh build(List<BlockStateModelPart> parts, RenderType type, Identifier shader) {
 		List<BakedQuad> quads = new ArrayList<>();
 		for (BlockStateModelPart part : parts) {
 			for (Direction side : DIRECTIONS) {
@@ -117,7 +128,7 @@ public final class GpuBlocks {
 				return null;
 			}
 		}
-		return ItemMesh.buildAs(quads.toArray(new BakedQuad[0]), type);
+		return ItemMesh.buildAs(quads.toArray(new BakedQuad[0]), type, shader);
 	}
 
 	private void evictIdle() {

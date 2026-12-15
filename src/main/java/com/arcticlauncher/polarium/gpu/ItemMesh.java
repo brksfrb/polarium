@@ -21,6 +21,7 @@ import org.lwjgl.system.MemoryUtil;
  */
 final class ItemMesh extends GpuMesh {
 	static final Identifier SHADER = Identifier.fromNamespaceAndPath("polarium", "core/item_instanced");
+	static final Identifier ENTITY_SHADER = Identifier.fromNamespaceAndPath("polarium", "core/item_entity_instanced");
 	/** Tint layers carried per entity; items using a later layer stay on the game's path. */
 	static final int TINT_SLOTS = 4;
 	/** (overlay, light), the pose's three rows, then the tint colors. */
@@ -28,8 +29,8 @@ final class ItemMesh extends GpuMesh {
 
 	final RenderType renderType;
 
-	private ItemMesh(RenderType renderType, GpuBuffer vertices, int vertexCount) {
-		super(vertices, vertexCount, TEXELS, SHADER);
+	private ItemMesh(RenderType renderType, GpuBuffer vertices, int vertexCount, Identifier shader) {
+		super(vertices, vertexCount, TEXELS, shader);
 		this.renderType = renderType;
 	}
 
@@ -53,15 +54,15 @@ final class ItemMesh extends GpuMesh {
 	}
 
 	/** One mesh of all these quads, drawn with {@code type} (a block model's quads: the submit names the render type, not the quads). */
-	static ItemMesh buildAs(BakedQuad[] quads, RenderType type) {
-		return build(quads, type, true);
+	static ItemMesh buildAs(BakedQuad[] quads, RenderType type, Identifier shader) {
+		return build(quads, type, true, shader);
 	}
 
 	private static ItemMesh build(BakedQuad[] quads, RenderType type) {
-		return build(quads, type, false);
+		return build(quads, type, false, SHADER);
 	}
 
-	private static ItemMesh build(BakedQuad[] quads, RenderType type, boolean all) {
+	private static ItemMesh build(BakedQuad[] quads, RenderType type, boolean all, Identifier shader) {
 		int vertexCount = 0;
 		for (BakedQuad quad : quads) {
 			if (all || quad.materialInfo().itemRenderType() == type) {
@@ -89,7 +90,7 @@ final class ItemMesh extends GpuMesh {
 			}
 			data.flip();
 			GpuBuffer buffer = RenderSystem.getDevice().createBuffer(() -> "Polarium item mesh", GpuBuffer.USAGE_VERTEX, data);
-			return new ItemMesh(type, buffer, vertexCount);
+			return new ItemMesh(type, buffer, vertexCount, shader);
 		} finally {
 			MemoryUtil.memFree(data);
 		}

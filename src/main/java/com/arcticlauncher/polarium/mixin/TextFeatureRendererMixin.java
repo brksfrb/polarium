@@ -43,6 +43,9 @@ abstract class TextFeatureRendererMixin implements GpuBatchesHolder {
 		fallback.clear();
 		for (int i = 0, n = submits.size(); i < n; i++) {
 			TextFeatureRenderer.Submit submit = submits.get(i);
+			if (submit.string() == net.minecraft.util.FormattedCharSequence.EMPTY && submit.backgroundColor() == 0) {
+				continue;
+			}
 			SignTextCache.Entry entry = SignTextCache.get(font, submit);
 			if (submit.outlineColor() == 0) {
 				if (entry.main instanceof GlyphRuns.Holder
