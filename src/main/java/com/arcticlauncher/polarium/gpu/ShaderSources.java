@@ -52,7 +52,9 @@ public final class ShaderSources {
 	private ShaderSources() {}
 
 
-	private static final Identifier TERRAIN_SHADER = Identifier.withDefaultNamespace("core/terrain");
+	public static final Identifier TERRAIN_SHADER = Identifier.withDefaultNamespace("core/terrain");
+	public static final Identifier TERRAIN_MULTIDRAW_SHADER = Identifier.fromNamespaceAndPath("polarium", "core/terrain_multidraw");
+	private static final Pattern CHUNK_VISIBILITY = Pattern.compile("\\bChunkVisibility\\b");
 	private static final boolean OPT_TERRAIN_SHADER = !"false".equals(System.getProperty("polarium.terrainShaderOpt"));
 
 	/**
@@ -72,6 +74,59 @@ public final class ShaderSources {
 	 *       divisions when closer than both fog start distances.</li>
 	 * </ul>
 	 */
+
+	public static @Nullable String terrainMultiDrawVertex(@Nullable String source) {
+		if (source == null) {
+			return null;
+		}
+		String oldPos = "vec3 pos = Position + (ChunkPosition - CameraBlockPos) + CameraOffset;";
+		if (!source.contains(oldPos)) {
+			return null;
+		}
+		Matcher ver = VERSION.matcher(source);
+		if (!ver.find()) {
+			return null;
+		}
+		String decls = """
+				#extension GL_ARB_shader_draw_parameters : require
+				uniform samplerBuffer PolariumInstances;
+				flat out float polarium_ChunkVisibility;
+				""";
+		StringBuilder out = new StringBuilder(source.length() + 256);
+		out.append(source, 0, ver.end()).append(decls).append(source, ver.end(), source.length());
+		String result = out.toString().replace(oldPos, """
+				vec4 polarium_sec = texelFetch(PolariumInstances, gl_BaseInstanceARB);
+				    vec3 pos = Position + polarium_sec.xyz + CameraOffset;
+				    polarium_ChunkVisibility = polarium_sec.w;""");
+		result = result.replace("gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);",
+				"gl_Position = ProjMat * (ModelViewMat * vec4(pos, 1.0));");
+		return result;
+	}
+
+	public static @Nullable String terrainMultiDrawFragment(@Nullable String source) {
+		if (source == null) {
+			return null;
+		}
+		String opt = optimizeFragment(TERRAIN_SHADER, source);
+		if (opt == null || !opt.contains("ChunkVisibility")) {
+			return null;
+		}
+		Matcher ver = VERSION.matcher(opt);
+		if (!ver.find()) {
+			return null;
+		}
+		int mainIdx = opt.indexOf("void main()");
+		if (mainIdx < 0) {
+			return null;
+		}
+		String head = opt.substring(0, mainIdx);
+		String tail = CHUNK_VISIBILITY.matcher(opt.substring(mainIdx)).replaceAll("polarium_ChunkVisibility");
+		StringBuilder out = new StringBuilder(opt.length() + 64);
+		out.append(head, 0, ver.end()).append("flat in float polarium_ChunkVisibility;\n")
+				.append(head, ver.end(), head.length()).append(tail);
+		return out.toString();
+	}
+
 	public static @Nullable String optimizeFragment(Identifier id, @Nullable String source) {
 		if (!OPT_TERRAIN_SHADER || source == null || !TERRAIN_SHADER.equals(id)) {
 			return source;

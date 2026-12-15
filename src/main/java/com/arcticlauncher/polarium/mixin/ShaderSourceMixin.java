@@ -46,6 +46,13 @@ abstract class ShaderSourceMixin {
 	/** Polarium's vertex shaders, made from the game's (loaded in this same cache). */
 	@Inject(method = "getShaderSource", at = @At("HEAD"), cancellable = true)
 	private void polarium$ownShaders(Identifier id, ShaderType type, CallbackInfoReturnable<String> cir) {
+		if (ShaderSources.TERRAIN_MULTIDRAW_SHADER.equals(id)) {
+			String base = getShaderSource(ShaderSources.TERRAIN_SHADER, type);
+			cir.setReturnValue(type == ShaderType.VERTEX
+					? ShaderSources.terrainMultiDrawVertex(base)
+					: ShaderSources.terrainMultiDrawFragment(base));
+			return;
+		}
 		if (type == ShaderType.VERTEX && ShaderSources.ours(id)) {
 			cir.setReturnValue(ShaderSources.vertex(id, game -> getShaderSource(game, ShaderType.VERTEX)));
 		}

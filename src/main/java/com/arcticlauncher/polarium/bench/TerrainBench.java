@@ -118,6 +118,12 @@ public final class TerrainBench implements ClientModInitializer {
 			} else {
 				cmds.performPrefixedCommand(src, "tp " + player + " 0 120 0 0 15");
 			}
+			var sp = server.getPlayerList().getPlayerByName(player);
+			if (sp != null) {
+				sp.getAbilities().mayfly = true;
+				sp.getAbilities().flying = true;
+				sp.onUpdateAbilities();
+			}
 		});
 		mc.player.getAbilities().flying = true;
 		mc.player.onUpdateAbilities();

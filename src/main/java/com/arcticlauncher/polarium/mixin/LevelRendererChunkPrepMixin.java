@@ -60,6 +60,9 @@ abstract class LevelRendererChunkPrepMixin {
 	@Shadow
 	@Final
 	private TextureManager textureManager;
+	@Shadow
+	@Final
+	private net.minecraft.client.renderer.state.level.LevelRenderState levelRenderState;
 
 	@Shadow
 	private @Nullable SectionRenderDispatcher sectionRenderDispatcher;
@@ -146,12 +149,21 @@ abstract class LevelRendererChunkPrepMixin {
 
 	@Inject(method = "prepareChunkRenders", at = @At("HEAD"), cancellable = true)
 	private void polarium$fastPrepareChunkRenders(Matrix4fc modelView, CallbackInfoReturnable<ChunkSectionsToRender> cir) {
+		GpuTextureView textureView = this.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+		ChunkSectionsToRender multi = com.arcticlauncher.polarium.gpu.TerrainMultiDraw.prepare(
+				modelView,
+				this.levelRenderState.cameraRenderState.blockPos,
+				textureView,
+				this.sectionRenderDispatcher,
+				this.visibleSections);
+		if (multi != null) {
+			cir.setReturnValue(multi);
+			return;
+		}
 		EnumMap<ChunkSectionLayer, Int2ObjectOpenHashMap<List<RenderPass.Draw<GpuBufferSlice[]>>>> drawGroups = polarium$resetDrawGroups();
 		int maxIndices = 0;
 		ArrayList<DynamicUniforms.ChunkSectionInfo> sectionInfos = polarium$sectionInfos;
 		sectionInfos.clear();
-
-		GpuTextureView textureView = this.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
 		int textureWidth = textureView.getWidth(0);
 		int textureHeight = textureView.getHeight(0);
 

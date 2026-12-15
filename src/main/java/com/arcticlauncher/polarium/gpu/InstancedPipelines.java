@@ -274,7 +274,39 @@ final class InstancedPipelines {
 	}
 	//#endif
 
+	//#if MC < 26.3
+	static boolean terrainReady(RenderPipeline original, Identifier shader) {
+		return terrainEntry(original, shader).ready();
+	}
+
+	static RenderPipeline terrainTwin(RenderPipeline original, Identifier shader) {
+		return terrainEntry(original, shader).pipeline;
+	}
+
+	private static Twin terrainEntry(RenderPipeline original, Identifier shader) {
+		Map<Identifier, Twin> twins = TWINS.computeIfAbsent(original, p -> new ConcurrentHashMap<>());
+		Twin twin = twins.get(shader);
+		if (twin == null) {
+			twin = twins.computeIfAbsent(shader, sh -> {
+				VertexFormat[] bindings = original.getVertexFormatBindings().clone();
+				Twin made = new Twin(original, create(original, sh, sh, ENTITY_DATA, bindings));
+				BY_PIPELINE.put(made.pipeline, made);
+				return made;
+			});
+		}
+		return twin;
+	}
+	//#endif
+
 	private static RenderPipeline create(RenderPipeline original, Identifier vertexShader, BindGroupLayout layout, VertexFormat[] bindings) {
+		//#if MC >= 26.3
+		return create(original, vertexShader, null, layout, bindings);
+		//#else
+		return create(original, vertexShader, original.getFragmentShader(), layout, bindings);
+		//#endif
+	}
+
+	private static RenderPipeline create(RenderPipeline original, Identifier vertexShader, @Nullable Identifier fragmentShader, BindGroupLayout layout, VertexFormat[] bindings) {
 		List<BindGroupLayout> layouts = new ArrayList<>(original.getBindGroupLayouts());
 		layouts.add(layout);
 		Identifier location = Identifier.fromNamespaceAndPath("polarium",
@@ -289,7 +321,7 @@ final class InstancedPipelines {
 					original.getPolygonMode(), original.isCull(), bindings, original.getPrimitiveTopology(),
 					original.pushConstantSize(), original.getSortKey());
 			//#else
-			return constructor().newInstance(location, vertexShader, original.getFragmentShader(),
+			return constructor().newInstance(location, vertexShader, fragmentShader,
 					original.getShaderDefines(), List.copyOf(layouts), original.getColorTargetStates().clone(),
 					original.getDepthStencilState(), original.getPolygonMode(), original.isCull(), bindings,
 					original.getPrimitiveTopology(), original.getSortKey());
