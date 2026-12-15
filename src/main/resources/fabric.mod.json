@@ -19,7 +19,7 @@
 	"mixins": ["polarium.mixins.json"],
 	"depends": {
 		"fabricloader": ">=${loader_min}",
-		"minecraft": ${minecraft_range},
+		"minecraft": ["${minecraft_range}"],
 		"java": ">=${java}"
 	}
 }

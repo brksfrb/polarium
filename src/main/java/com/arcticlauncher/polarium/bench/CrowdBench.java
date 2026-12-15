@@ -344,7 +344,11 @@ public final class CrowdBench implements ClientModInitializer {
 				pitch = (float) (Math.sin(steps[i] * 0.3 + i) * 50);
 			}
 			player.moveOrInterpolateTo(new net.minecraft.world.phys.Vec3(x, y, z), yaw, pitch);
+			//#if MC >= 26.4
+			player.lerpHeadTo(headYaw);
+			//#else
 			player.lerpHeadTo(headYaw, 3);
+			//#endif
 		}
 	}
 
@@ -458,9 +462,18 @@ public final class CrowdBench implements ClientModInitializer {
 					}
 				}
 				final int number = n;
+				//#if MC >= 26.4
+				try (skin) {
+					var texture = net.minecraft.client.renderer.texture.TextureResources.from2dImage(() -> "Polarium bench skin " + number, skin);
+					mc.getTextureManager().registerProvider(
+							net.minecraft.resources.Identifier.fromNamespaceAndPath("polarium", "textures/bench/skin_" + n + ".png"),
+							new net.minecraft.client.renderer.texture.ExternalTextureProvider(texture));
+				}
+				//#else
 				mc.getTextureManager().register(
 						net.minecraft.resources.Identifier.fromNamespaceAndPath("polarium", "textures/bench/skin_" + n + ".png"),
 						new net.minecraft.client.renderer.texture.DynamicTexture(() -> "Polarium bench skin " + number, skin));
+				//#endif
 			}
 			steve.close();
 			LOG.info("crowd bench: {} skins", SKINS);

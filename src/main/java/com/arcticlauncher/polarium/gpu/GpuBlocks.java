@@ -49,12 +49,13 @@ public final class GpuBlocks {
 			return false;
 		}
 		RenderType type = submit.renderType();
+		var pipeline = InstancedPipelines.pipeline(type);
 		Identifier shader;
 		if (type.hasBlending()) {
 			shader = null;
-		} else if (InstancedPipelines.supports(type.pipeline(), ITEM_SHADER)) {
+		} else if (InstancedPipelines.supports(pipeline, ITEM_SHADER)) {
 			shader = ItemMesh.SHADER;
-		} else if (InstancedPipelines.supports(type.pipeline(), ENTITY_SHADER)) {
+		} else if (InstancedPipelines.supports(pipeline, ENTITY_SHADER)) {
 			shader = ItemMesh.ENTITY_SHADER;
 		} else {
 			shader = null;
@@ -66,7 +67,7 @@ public final class GpuBlocks {
 			}
 			return false;
 		}
-		if (!InstancedPipelines.ready(type.pipeline(), shader)) {
+		if (!InstancedPipelines.ready(pipeline, shader)) {
 			// Still compiling (or it can't): the game draws it meanwhile.
 			return false;
 		}

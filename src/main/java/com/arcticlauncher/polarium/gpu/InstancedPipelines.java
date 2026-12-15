@@ -1,6 +1,16 @@
 //#if MC >= 26.2
 package com.arcticlauncher.polarium.gpu;
 
+//#if MC >= 26.4
+import com.arcticlauncher.polarium.mixin.RenderSetupAccess;
+import com.arcticlauncher.polarium.mixin.RenderTypeAccess;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout.Subpass;
+import net.minecraft.client.renderer.RenderPassLayouts;
+import net.minecraft.client.renderer.oit.OitStage;
+//#endif
+//#if MC >= 26.3
+import com.mojang.blaze3d.pipeline.PipelineCache;
+//#endif
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.pipeline.BindGroupLayout;
@@ -24,6 +34,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import net.minecraft.client.renderer.ShaderDefines;
+import net.minecraft.client.renderer.rendertype.PreparedRenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
@@ -42,8 +54,13 @@ final class InstancedPipelines {
 	static final BindGroupLayout ENTITY_DATA = BindGroupLayout.builder()
 			.withUniform("PolariumInstances", UniformType.TEXEL_BUFFER, GpuFormat.RGBA32_FLOAT)
 			.build();
+	//#if MC >= 26.4
+	/** RenderPearl compiles for a specific subpass. Use the same key as the game's cache. */
+	private static final Map<PipelineCache.Key, Map<Identifier, Twin>> TWINS = new ConcurrentHashMap<>();
+	//#else
 	/** Twins by original pipeline (identity: RenderPipeline doesn't override equals), then by vertex shader. */
 	private static final Map<RenderPipeline, Map<Identifier, Twin>> TWINS = new ConcurrentHashMap<>();
+	//#endif
 	/** The same twins by their own pipeline, for drawing with them. */
 	private static final Map<RenderPipeline, Twin> BY_PIPELINE = new ConcurrentHashMap<>();
 	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Polarium");
@@ -56,13 +73,52 @@ final class InstancedPipelines {
 		/** Other twins it can't draw without (26.3: its transparency stages' twins). */
 		volatile List<Twin> alsoNeeds = List.of();
 
+		//#if MC >= 26.4
+		Twin(RenderPipeline original, RenderPipeline pipeline, Subpass subpass) {
+		//#else
 		Twin(RenderPipeline original, RenderPipeline pipeline) {
+		//#endif
 			this.pipeline = pipeline;
 			this.compile = new AsyncCompile<>(new AsyncCompile.Compiler<>() {
+				//#if MC >= 26.3
+				private PipelineCache cache;
+
+				@Override
+				public CompletableFuture<Supplier<CompiledRenderPipeline>> start() {
+					cache = activeCache();
+					return ((PipelineShaders) cache).polarium$compile(source ->
+							//#if MC >= 26.4
+							RenderSystem.getPipelineBuilder().compilePipeline(pipeline, subpass, source, net.minecraft.util.Util.backgroundExecutor()))
+							//#else
+							RenderSystem.getDevice().compilePipeline(pipeline, source, net.minecraft.util.Util.backgroundExecutor()))
+							//#endif
+							.thenApply(pending -> pending::finishCompile);
+				}
+
+				@Override
+				public boolean isCurrent() {
+					return cache == activeCache();
+				}
+
+				@Override
+				public void publish(CompiledRenderPipeline compiled) {
+					//#if MC >= 26.4
+					cache.insert(new PipelineCache.Key(pipeline, subpass), compiled);
+					//#else
+					cache.insert(pipeline, compiled);
+					//#endif
+				}
+
+				@Override
+				public void discard(CompiledRenderPipeline compiled) {
+					compiled.close();
+				}
+				//#else
 				@Override
 				public CompletableFuture<Supplier<CompiledRenderPipeline>> start() {
 					return InstancedPipelines.start(pipeline);
 				}
+				//#endif
 
 				@Override
 				public boolean isClosed(CompiledRenderPipeline compiled) {
@@ -88,6 +144,22 @@ final class InstancedPipelines {
 	}
 
 	private InstancedPipelines() {}
+
+	static RenderPipeline pipeline(RenderType type) {
+		//#if MC >= 26.4
+		return ((RenderTypeAccess) type).polarium$pipeline();
+		//#else
+		return type.pipeline();
+		//#endif
+	}
+
+	static RenderPipeline pipeline(PreparedRenderType type) {
+		//#if MC >= 26.4
+		return type.pipelineProvider().apply(null);
+		//#else
+		return type.pipeline();
+		//#endif
+	}
 
 	/** Whether this pipeline is one of the game's pipelines for {@code vertexShader} (whose instanced twin Polarium has). */
 	static boolean supports(RenderPipeline pipeline, Identifier vertexShader) {
@@ -115,7 +187,15 @@ final class InstancedPipelines {
 	}
 
 	private static Twin entry(RenderPipeline original, Identifier vertexShader, BindGroupLayout layout, VertexFormat... formats) {
+		//#if MC >= 26.4
+		return entry(original, vertexShader, RenderPassLayouts.COLOR_DEPTH.subpass(0), layout, formats);
+	}
+
+	private static Twin entry(RenderPipeline original, Identifier vertexShader, Subpass subpass, BindGroupLayout layout, VertexFormat... formats) {
+		Map<Identifier, Twin> twins = TWINS.computeIfAbsent(new PipelineCache.Key(original, subpass), p -> new ConcurrentHashMap<>());
+		//#else
 		Map<Identifier, Twin> twins = TWINS.computeIfAbsent(original, p -> new ConcurrentHashMap<>());
+		//#endif
 		Twin twin = twins.get(vertexShader);
 		if (twin == null) {
 			twin = twins.computeIfAbsent(vertexShader, shader -> {
@@ -127,7 +207,11 @@ final class InstancedPipelines {
 				//#endif
 				java.util.Arrays.fill(bindings, null);
 				System.arraycopy(formats, 0, bindings, 0, formats.length);
+				//#if MC >= 26.4
+				Twin made = new Twin(original, create(original, shader, layout, bindings), subpass);
+				//#else
 				Twin made = new Twin(original, create(original, shader, layout, bindings));
+				//#endif
 				BY_PIPELINE.put(made.pipeline, made);
 				return made;
 			});
@@ -176,11 +260,36 @@ final class InstancedPipelines {
 	 * Whether this pipeline is one of the game's for {@code gameShader} and its twin with
 	 * {@code twinShader} is ready (see {@link #supports}, {@link #ready}).
 	 */
-	static boolean usable(RenderPipeline pipeline, Identifier gameShader, Identifier twinShader) {
-		return supports(pipeline, gameShader) && ready(pipeline, twinShader);
+	static boolean usable(RenderType type, Identifier gameShader, Identifier twinShader) {
+		RenderPipeline pipeline = pipeline(type);
+		if (!supports(pipeline, gameShader)) {
+			return false;
+		}
+		//#if MC >= 26.4
+		// Resolve the stages before accepting the first submit. A partially compiled set
+		// would make the entity disappear in one or more transparency passes.
+		Twin twin = entry(pipeline, twinShader, INSTANCES, ModelMesh.FORMAT);
+		if (type.hasBlending() && twin.alsoNeeds.isEmpty()) {
+			var setup = ((RenderTypeAccess) type).polarium$state();
+			var provider = ((RenderSetupAccess) (Object) setup).polarium$pipelineProvider();
+			List<Twin> stages = new ArrayList<>();
+			for (OitStage stage : OitStage.values()) {
+				RenderPipeline variant = provider.apply(stage);
+				if (variant == null) {
+					// A non-OIT provider returns null for every stage. Leave partial sets to the game.
+					return stages.isEmpty() && twin.ready();
+				}
+				stages.add(entry(variant, twinShader, stage.subpass(), INSTANCES, ModelMesh.FORMAT));
+			}
+			twin.alsoNeeds = List.copyOf(stages);
+		}
+		return twin.ready();
+		//#else
+		return ready(pipeline, twinShader);
+		//#endif
 	}
 
-	//#if MC >= 26.3
+	//#if MC >= 26.3 && MC < 26.4
 	/**
 	 * {@code original}'s twin also needs its transparency stages' twins to draw: until they compiled
 	 * too, {@link #ready} says no for it (and the game draws it); if one never compiles, for good.
@@ -196,7 +305,20 @@ final class InstancedPipelines {
 		}
 		twin.alsoNeeds = List.copyOf(needs);
 	}
+	//#endif
 
+	//#if MC >= 26.4
+	/** Use exactly the stage twins checked before accepting the submit, in OitStage.values() order. */
+	static @Nullable CompiledRenderPipeline compiled(RenderPipeline twin, @Nullable OitStage stage) {
+		if (stage == null) {
+			return compiled(twin);
+		}
+		List<Twin> stages = BY_PIPELINE.get(twin).alsoNeeds;
+		return stages.isEmpty() ? null : stages.get(stage.ordinal()).compile.advance();
+	}
+	//#endif
+
+	//#if MC >= 26.3
 	/**
 	 * The compiled twin to draw with, or null: still compiling, couldn't compile, or freed by a
 	 * resource reload (compiling again). Then skip the draw. Render thread; never waits.
@@ -206,36 +328,11 @@ final class InstancedPipelines {
 		return entry != null ? entry.compile.advance() : null;
 	}
 
-	/**
-	 * Starts compiling the twin as the game's pipeline cache would (RenderSystem.getCompiledPipeline),
-	 * but without its join(): the shaders are made on the game's background threads, and the
-	 * result is finished (on the render thread) and handed to the cache once they're done.
-	 */
-	private static CompletableFuture<Supplier<CompiledRenderPipeline>> start(RenderPipeline twin) {
-		com.mojang.blaze3d.pipeline.PipelineCache cache = activeCache();
-		com.mojang.renderpearl.api.pipeline.ShaderSource source;
-		try {
-			source = (com.mojang.renderpearl.api.pipeline.ShaderSource) shaderSourceField().get(cache);
-		} catch (ReflectiveOperationException e) {
-			throw new IllegalStateException("can't read the pipeline cache's shaders", e);
-		}
-		return RenderSystem.getDevice().compilePipeline(twin, source, net.minecraft.util.Util.backgroundExecutor())
-				.thenApply(pending -> () -> {
-					CompiledRenderPipeline compiled = pending.finishCompile();
-					if (compiled != null) {
-						// The cache owns it from here: a reload closes it (and the twin compiles again).
-						activeCache().insert(twin, compiled);
-					}
-					return compiled;
-				});
-	}
-
 	private static java.lang.reflect.@Nullable Field currentCache;
 	private static java.lang.reflect.@Nullable Field fallbackCache;
-	private static java.lang.reflect.@Nullable Field shaderSource;
 
 	/** The cache RenderSystem.getCompiledPipeline looks in first. */
-	private static com.mojang.blaze3d.pipeline.PipelineCache activeCache() {
+	private static PipelineCache activeCache() {
 		try {
 			if (currentCache == null || fallbackCache == null) {
 				java.lang.reflect.Field current = RenderSystem.class.getDeclaredField("currentPipelineCache");
@@ -252,20 +349,12 @@ final class InstancedPipelines {
 			if (cache == null) {
 				throw new IllegalStateException("no pipeline cache yet");
 			}
-			return (com.mojang.blaze3d.pipeline.PipelineCache) cache;
+			return (PipelineCache) cache;
 		} catch (ReflectiveOperationException e) {
 			throw new IllegalStateException("can't find the game's pipeline cache", e);
 		}
 	}
 
-	private static java.lang.reflect.Field shaderSourceField() throws NoSuchFieldException {
-		if (shaderSource == null) {
-			java.lang.reflect.Field found = com.mojang.blaze3d.pipeline.PipelineCache.class.getDeclaredField("shaderSource");
-			found.setAccessible(true);
-			shaderSource = found;
-		}
-		return shaderSource;
-	}
 	//#else
 	/** 26.2 compiles at once, on this thread (no future to wait on): finished the moment it's started. */
 	private static CompletableFuture<Supplier<CompiledRenderPipeline>> start(RenderPipeline twin) {
@@ -319,7 +408,11 @@ final class InstancedPipelines {
 			return constructor().newInstance(location, shaders, original.getShaderDefines(), List.copyOf(layouts),
 					original.getColorTargetStates().toArray(new ColorTargetState[0]), original.getDepthStencilState(),
 					original.getPolygonMode(), original.isCull(), bindings, original.getPrimitiveTopology(),
+					//#if MC >= 26.4
+					original.pushConstantSize());
+					//#else
 					original.pushConstantSize(), original.getSortKey());
+					//#endif
 			//#else
 			return constructor().newInstance(location, vertexShader, fragmentShader,
 					original.getShaderDefines(), List.copyOf(layouts), original.getColorTargetStates().clone(),
@@ -347,7 +440,11 @@ final class InstancedPipelines {
 			//#if MC >= 26.3
 			Constructor<RenderPipeline> found = RenderPipeline.class.getDeclaredConstructor(Identifier.class, java.util.Map.class,
 					ShaderDefines.class, java.util.Collection.class, ColorTargetState[].class, DepthStencilState.class,
+					//#if MC >= 26.4
+					PolygonMode.class, boolean.class, VertexFormat[].class, PrimitiveTopology.class, int.class);
+					//#else
 					PolygonMode.class, boolean.class, VertexFormat[].class, PrimitiveTopology.class, int.class, int.class);
+					//#endif
 			//#else
 			Constructor<RenderPipeline> found = RenderPipeline.class.getDeclaredConstructor(Identifier.class, Identifier.class,
 					Identifier.class, ShaderDefines.class, List.class, ColorTargetState[].class, DepthStencilState.class,

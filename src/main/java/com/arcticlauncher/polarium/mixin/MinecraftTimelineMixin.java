@@ -29,10 +29,17 @@ abstract class MinecraftTimelineMixin {
 		Timeline.end(Step.RENDER_FRAME);
 	}
 
+	//#if MC >= 26.4
+	@WrapOperation(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Gui;update(Lnet/minecraft/client/DeltaTracker;)V"))
+	private void polarium$gui(net.minecraft.client.gui.Gui gui, net.minecraft.client.DeltaTracker delta, Operation<Void> update) {
+		Timeline.start(Step.GUI_UPDATE);
+		update.call(gui, delta);
+	//#else
 	@WrapOperation(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Gui;update()V"))
 	private void polarium$gui(net.minecraft.client.gui.Gui gui, Operation<Void> update) {
 		Timeline.start(Step.GUI_UPDATE);
 		update.call(gui);
+	//#endif
 		Timeline.end(Step.GUI_UPDATE);
 	}
 

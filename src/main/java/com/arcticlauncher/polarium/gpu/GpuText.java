@@ -480,12 +480,12 @@ public final class GpuText implements GpuFeature {
 	 */
 	private static @Nullable Identifier shaderFor(RenderType type) {
 		Identifier shader = twinShader(type);
-		return shader != null && InstancedPipelines.ready(type.pipeline(), shader, LAYOUT, SLOT_FORMAT, ITEM_FORMAT) ? shader : null;
+		return shader != null && InstancedPipelines.ready(InstancedPipelines.pipeline(type), shader, LAYOUT, SLOT_FORMAT, ITEM_FORMAT) ? shader : null;
 	}
 
 	/** The vertex shader of this type's twin, if Polarium draws text of this type. */
 	private static @Nullable Identifier twinShader(RenderType type) {
-		RenderPipeline pipeline = type.pipeline();
+		RenderPipeline pipeline = InstancedPipelines.pipeline(type);
 		if (pipeline.getPrimitiveTopology() != PrimitiveTopology.QUADS) {
 			return null;
 		}
@@ -507,7 +507,7 @@ public final class GpuText implements GpuFeature {
 		Batch batch = spare.isEmpty() ? new Batch() : spare.removeLast();
 		batch.type = type;
 		batch.prepared = prepared.computeIfAbsent(type, RenderType::prepare);
-		batch.pipeline = InstancedPipelines.twin(batch.prepared.pipeline(), twinShader(type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT);
+		batch.pipeline = InstancedPipelines.twin(InstancedPipelines.pipeline(batch.prepared), twinShader(type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT);
 		batch.count = 0;
 		batch.maxVertices = 0;
 		group.add(batch);
@@ -695,9 +695,11 @@ public final class GpuText implements GpuFeature {
 				continue;
 			}
 			pass.setPipeline(compiled);
+			//#if MC < 26.4
 			if (type.scissorState().enabled()) {
 				pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
 			}
+			//#endif
 			RenderSystem.bindDefaultUniforms(pass);
 			pass.setUniform("DynamicTransforms", type.dynamicTransforms());
 			pass.setUniform("PolariumInstances", tagData);

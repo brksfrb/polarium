@@ -313,9 +313,9 @@ final class HumanoidPoses {
 			}
 			case BLOCK -> {
 				out[arm + X_ROT] = out[arm + X_ROT] * 0.5F - 0.9424779F
-						+ Mth.clamp(out[head + X_ROT], (float) (-Math.PI * 4.0 / 9.0), 0.43633232F);
+						+ Math.clamp(out[head + X_ROT], (float) (-Math.PI * 4.0 / 9.0), 0.43633232F);
 				out[arm + Y_ROT] = (right ? -30.0F : 30.0F) * (float) (Math.PI / 180.0)
-						+ Mth.clamp(out[head + Y_ROT], (float) (-Math.PI / 6), (float) (Math.PI / 6));
+						+ Math.clamp(out[head + Y_ROT], (float) (-Math.PI / 6), (float) (Math.PI / 6));
 			}
 			default -> throw new IllegalArgumentException("not a simple arm pose: " + pose);
 		}

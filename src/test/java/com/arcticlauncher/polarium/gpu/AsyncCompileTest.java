@@ -3,6 +3,7 @@ package com.arcticlauncher.polarium.gpu;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +21,8 @@ class AsyncCompileTest {
 	/** Hands out futures the test completes; counts starts. */
 	static final class FakeCompiler implements AsyncCompile.Compiler<Compiled> {
 		final List<CompletableFuture<Supplier<Compiled>>> started = new ArrayList<>();
+		final List<Compiled> published = new ArrayList<>();
+		boolean current;
 		RuntimeException throwOnStart;
 
 		@Override
@@ -29,7 +32,23 @@ class AsyncCompileTest {
 			}
 			CompletableFuture<Supplier<Compiled>> future = new CompletableFuture<>();
 			started.add(future);
+			current = true;
 			return future;
+		}
+
+		@Override
+		public boolean isCurrent() {
+			return current;
+		}
+
+		@Override
+		public void publish(Compiled compiled) {
+			published.add(compiled);
+		}
+
+		@Override
+		public void discard(Compiled compiled) {
+			compiled.closed = true;
 		}
 
 		@Override
@@ -159,6 +178,37 @@ class AsyncCompileTest {
 		assertNull(compile.advance());
 		assertEquals(AsyncCompile.State.FAILED, compile.state());
 		assertEquals(1, failureCalls);
+	}
+
+	@Test
+	void reloadBeforeFinishDiscardsOldResultAndRetries() {
+		compile.advance();
+		Compiled old = new Compiled();
+		compiler.last().complete(() -> old);
+		compiler.current = false;
+		assertNull(compile.advance());
+		assertTrue(old.closed);
+		assertTrue(compiler.published.isEmpty());
+		assertEquals(AsyncCompile.State.NEW, compile.state());
+
+		assertNull(compile.advance());
+		Compiled replacement = new Compiled();
+		compiler.last().complete(() -> replacement);
+		assertSame(replacement, compile.advance());
+		assertEquals(List.of(replacement), compiler.published);
+		assertEquals(0, failureCalls);
+	}
+
+	@Test
+	void failureDuringReloadDoesNotDisableReplacement() {
+		compile.advance();
+		compiler.current = false;
+		compiler.last().completeExceptionally(new IllegalStateException("old shaders"));
+		assertNull(compile.advance());
+		assertEquals(AsyncCompile.State.NEW, compile.state());
+		assertNull(compile.advance());
+		assertEquals(2, compiler.started.size());
+		assertEquals(0, failureCalls);
 	}
 
 	@Test

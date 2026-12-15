@@ -36,8 +36,13 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 	@Shadow
 	protected abstract boolean affectedByCulling(T entity);
 
+	//#if MC >= 26.4
+	@Shadow
+	protected abstract AABB getBoundingBoxForCulling(T entity, float partialTick);
+	//#else
 	@Shadow
 	protected abstract AABB getBoundingBoxForCulling(T entity);
+	//#endif
 
 	@Unique
 	private static final boolean POLARIUM$DIRECT_FRUSTUM = polarium$canCallCubeDirectly();
@@ -61,19 +66,32 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 	}
 
 	@SuppressWarnings({"unchecked", "rawtypes"})
+	//#if MC >= 26.4
+	@WrapMethod(method = "shouldRender")
+	private boolean polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
+			float partialTick, Operation<Boolean> original) {
+		if (!POLARIUM$DIRECT_FRUSTUM || frustum.getClass() != Frustum.class) {
+			return original.call(entity, frustum, camX, camY, camZ, partialTick);
+		}
+	//#else
 	@WrapMethod(method = "shouldRender")
 	private boolean polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
 			Operation<Boolean> original) {
 		if (!POLARIUM$DIRECT_FRUSTUM || frustum.getClass() != Frustum.class) {
 			return original.call(entity, frustum, camX, camY, camZ);
 		}
+	//#endif
 		if (!entity.shouldRender(camX, camY, camZ)) {
 			return false;
 		}
 		if (!this.affectedByCulling(entity)) {
 			return true;
 		}
+		//#if MC >= 26.4
+		AABB raw = this.getBoundingBoxForCulling(entity, partialTick);
+		//#else
 		AABB raw = this.getBoundingBoxForCulling(entity);
+		//#endif
 		double minX = raw.minX - 0.5;
 		double minY = raw.minY - 0.5;
 		double minZ = raw.minZ - 0.5;
@@ -102,7 +120,11 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 			Entity holder = leashable.getLeashHolder();
 			if (holder != null) {
 				EntityRenderer holderRenderer = this.entityRenderDispatcher.getRenderer(holder);
+				//#if MC >= 26.4
+				AABB holderBox = ((EntityRendererCullMixin) (Object) holderRenderer).getBoundingBoxForCulling(holder, partialTick);
+				//#else
 				AABB holderBox = ((EntityRendererCullMixin) (Object) holderRenderer).getBoundingBoxForCulling(holder);
+				//#endif
 				if (frustum.isVisible(holderBox)) {
 					return true;
 				}

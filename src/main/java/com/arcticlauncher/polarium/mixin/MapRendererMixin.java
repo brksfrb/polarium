@@ -25,15 +25,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(MapRenderer.class)
 abstract class MapRendererMixin {
+	//#if MC >= 26.4
+	private static final String DRAW = "submit";
+	//#else
+	private static final String DRAW = "render";
+	//#endif
+
 	/** The map being drawn (the game draws one at a time, on the render thread). */
 	private static final ThreadLocal<MapRenderState> polarium$current = new ThreadLocal<>();
 
-	@Inject(method = "render", at = @At("HEAD"), require = 0)
+	@Inject(method = DRAW, at = @At("HEAD"), require = 0)
 	private void polarium$begin(MapRenderState state, PoseStack pose, SubmitNodeCollector collector, boolean inHand, int light, CallbackInfo ci) {
 		polarium$current.set(state);
 	}
 
-	@Redirect(method = "render", require = 0, at = @At(value = "INVOKE", ordinal = 0,
+	@Redirect(method = DRAW, require = 0, at = @At(value = "INVOKE", ordinal = 0,
 			target = "Lnet/minecraft/client/renderer/SubmitNodeCollector;submitCustomGeometry(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/rendertype/RenderType;Lnet/minecraft/client/renderer/SubmitNodeCollector$CustomGeometryRenderer;)V"))
 	private void polarium$picture(SubmitNodeCollector collector, PoseStack pose, RenderType type, SubmitNodeCollector.CustomGeometryRenderer picture) {
 		MapRenderState state = polarium$current.get();
