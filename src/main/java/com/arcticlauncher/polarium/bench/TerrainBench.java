@@ -111,8 +111,10 @@ public final class TerrainBench implements ClientModInitializer {
 				cmds.performPrefixedCommand(src, command);
 			}
 			if ("base".equals(MODE)) {
-				buildBase(cmds, src);
+				cmds.performPrefixedCommand(src, "forceload add -32 -32 32 32");
 				cmds.performPrefixedCommand(src, "tp " + player + " 0 123 -16 0 14");
+				buildBase(cmds, src);
+				cmds.performPrefixedCommand(src, "forceload remove all");
 			} else if ("fly".equals(MODE)) {
 				cmds.performPrefixedCommand(src, "tp " + player + " 0 112 0 -45 18");
 			} else {
