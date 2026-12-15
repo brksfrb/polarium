@@ -1,6 +1,8 @@
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.MixinsOn;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import java.util.Set;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -13,9 +15,6 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /**
@@ -25,7 +24,8 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  * When using vanilla {@link Frustum} (not a mod subclass such as shader
  * frustums, and when no other mod hooks {@code Frustum.isVisible}), compute
  * the inflated bounds in local primitives and call {@code cubeInFrustum}
- * directly with zero heap allocations.
+ * directly with zero heap allocations. Uses {@code @WrapMethod} so the fast
+ * path avoids allocating {@code CallbackInfoReturnable}.
  */
 @Mixin(value = EntityRenderer.class, priority = 1100)
 abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderState> {
@@ -61,19 +61,17 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 	}
 
 	@SuppressWarnings({"unchecked", "rawtypes"})
-	@Inject(method = "shouldRender", at = @At("HEAD"), cancellable = true, require = 0)
-	private void polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
-			CallbackInfoReturnable<Boolean> cir) {
+	@WrapMethod(method = "shouldRender")
+	private boolean polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
+			Operation<Boolean> original) {
 		if (!POLARIUM$DIRECT_FRUSTUM || frustum.getClass() != Frustum.class) {
-			return;
+			return original.call(entity, frustum, camX, camY, camZ);
 		}
 		if (!entity.shouldRender(camX, camY, camZ)) {
-			cir.setReturnValue(false);
-			return;
+			return false;
 		}
 		if (!this.affectedByCulling(entity)) {
-			cir.setReturnValue(true);
-			return;
+			return true;
 		}
 		AABB raw = this.getBoundingBoxForCulling(entity);
 		double minX = raw.minX - 0.5;
@@ -98,8 +96,7 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 		FrustumAccess access = (FrustumAccess) frustum;
 		int vis = access.polarium$cubeInFrustum(minX, minY, minZ, maxX, maxY, maxZ);
 		if (vis == -2 || vis == -1) {
-			cir.setReturnValue(true);
-			return;
+			return true;
 		}
 		if (entity instanceof Leashable leashable) {
 			Entity holder = leashable.getLeashHolder();
@@ -107,16 +104,14 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 				EntityRenderer holderRenderer = this.entityRenderDispatcher.getRenderer(holder);
 				AABB holderBox = ((EntityRendererCullMixin) (Object) holderRenderer).getBoundingBoxForCulling(holder);
 				if (frustum.isVisible(holderBox)) {
-					cir.setReturnValue(true);
-					return;
+					return true;
 				}
 				int both = access.polarium$cubeInFrustum(
 						Math.min(minX, holderBox.minX), Math.min(minY, holderBox.minY), Math.min(minZ, holderBox.minZ),
 						Math.max(maxX, holderBox.maxX), Math.max(maxY, holderBox.maxY), Math.max(maxZ, holderBox.maxZ));
-				cir.setReturnValue(both == -2 || both == -1);
-				return;
+				return both == -2 || both == -1;
 			}
 		}
-		cir.setReturnValue(false);
+		return false;
 	}
 }

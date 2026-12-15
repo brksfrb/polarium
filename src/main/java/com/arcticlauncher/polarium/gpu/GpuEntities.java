@@ -31,6 +31,8 @@ public final class GpuEntities {
 	private static final boolean PARALLEL_POSING = !"false".equals(System.getProperty("polarium.parallelPosing"));
 	/** Per entity state, its models that the game also draws on top (enchantment glint): they stay on its path. */
 	private final Map<Object, java.util.Set<Model<?>>> keepOnGamePath = new IdentityHashMap<>();
+	/** Pooled identity sets for {@link #keepOnGamePath} so {@link #scan} allocates nothing after warmup. */
+	private final java.util.ArrayList<java.util.Set<Model<?>>> keepSetPool = new java.util.ArrayList<>();
 	private final GpuBatches batches = new GpuBatches("entity models", () -> {
 		GpuBatches.evictIdle(meshes, batches().frame());
 		GpuBatches.evictIdle(borrowedMeshes, batches().frame());
@@ -60,11 +62,27 @@ public final class GpuEntities {
 	 * model's depth, which only the game's own (CPU) positions match.
 	 */
 	public void scan(java.util.List<?> submits) {
-		keepOnGamePath.clear();
-		for (Object node : submits) {
+		if (!keepOnGamePath.isEmpty()) {
+			for (java.util.Set<Model<?>> set : keepOnGamePath.values()) {
+				set.clear();
+				if (keepSetPool.size() < 256) {
+					keepSetPool.add(set);
+				}
+			}
+			keepOnGamePath.clear();
+		}
+		for (int i = 0, n = submits.size(); i < n; i++) {
+			Object node = submits.get(i);
 			if (node instanceof ModelFeatureRenderer.Submit<?> submit && !takeable(submit)) {
-				keepOnGamePath.computeIfAbsent(submit.state(), state -> java.util.Collections.newSetFromMap(new IdentityHashMap<>()))
-						.add(submit.model());
+				Object state = submit.state();
+				java.util.Set<Model<?>> set = keepOnGamePath.get(state);
+				if (set == null) {
+					set = keepSetPool.isEmpty()
+							? java.util.Collections.newSetFromMap(new IdentityHashMap<>())
+							: keepSetPool.remove(keepSetPool.size() - 1);
+					keepOnGamePath.put(state, set);
+				}
+				set.add(submit.model());
 			}
 		}
 	}
@@ -125,9 +143,10 @@ public final class GpuEntities {
 
 	private static boolean takeable(ModelFeatureRenderer.Submit<?> submit) {
 		//#if MC >= 26.3
-		return submit.uvMapping() == null && submit.sheetedDecalPose() == null
+		return (submit.uvMapping() == null || submit.uvMapping() instanceof net.minecraft.client.renderer.texture.TextureAtlasSprite)
+				&& submit.sheetedDecalPose() == null
 		//#else
-		return submit.sprite() == null && submit.sheetedDecalPose() == null
+		return submit.sheetedDecalPose() == null
 		//#endif
 				&& InstancedPipelines.usable(submit.renderType().pipeline(), ENTITY_SHADER, ModelMesh.SHADER);
 	}
@@ -504,15 +523,32 @@ public final class GpuEntities {
 		ModelMesh mesh = mesh(model);
 		float[] uv = OWN_TEXTURE;
 		com.mojang.blaze3d.textures.GpuTextureView atlasView = null;
-		int cell = atlasCell(renderType);
-		if (cell >= 0) {
-			atlasView = atlas.view();
-			float size = atlas.size();
-			cellUv[0] = atlas.cellX(cell) / size;
-			cellUv[1] = atlas.cellY(cell) / size;
-			cellUv[2] = SkinAtlas.CELL / size;
-			cellUv[3] = SkinAtlas.CELL / size;
+		//#if MC >= 26.3
+		net.minecraft.client.renderer.texture.TextureAtlasSprite sprite =
+				submit.uvMapping() instanceof net.minecraft.client.renderer.texture.TextureAtlasSprite s ? s : null;
+		//#else
+		net.minecraft.client.renderer.texture.TextureAtlasSprite sprite = submit.sprite();
+		//#endif
+		if (sprite != null) {
+			// Block-entity models (chests, signs, banners, shulkers, beds, bells): affine UV sub-rect in the render type's atlas.
+			float u0 = sprite.getU0();
+			float v0 = sprite.getV0();
+			cellUv[0] = u0;
+			cellUv[1] = v0;
+			cellUv[2] = sprite.getU1() - u0;
+			cellUv[3] = sprite.getV1() - v0;
 			uv = cellUv;
+		} else {
+			int cell = atlasCell(renderType);
+			if (cell >= 0) {
+				atlasView = atlas.view();
+				float size = atlas.size();
+				cellUv[0] = atlas.cellX(cell) / size;
+				cellUv[1] = atlas.cellY(cell) / size;
+				cellUv[2] = SkinAtlas.CELL / size;
+				cellUv[3] = SkinAtlas.CELL / size;
+				uv = cellUv;
+			}
 		}
 		InstanceData data = batches.add(renderType, mesh, atlasView);
 		if (PARALLEL_POSING && ModelCopies.copyable(model)) {
