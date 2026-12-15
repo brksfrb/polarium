@@ -1,49 +1,46 @@
 //#if MC >= 26.2
 package com.arcticlauncher.polarium;
 
+import java.util.IdentityHashMap;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.feature.TextFeatureRenderer;
 import net.minecraft.util.FormattedCharSequence;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Identity-keyed layout cache for world text ({@link TextFeatureRenderer},
- * notably signs and hanging signs). {@code SignText#getRenderMessages} reuses
- * the same {@link FormattedCharSequence} instances across frames while a sign
- * is unchanged, so a fixed-size 2-way associative table avoids re-running
- * {@code Font.prepareText} and allocating hundreds of MB of glyph instances
- * every frame without holding unbounded references. Obfuscated text is never
- * cached. Cleared on font reload via {@link #clear()}. Render thread only.
+ * Collision-free identity-keyed layout cache for world text
+ * ({@link TextFeatureRenderer}, notably signs and hanging signs).
+ * {@code SignText#getRenderMessages} reuses the same
+ * {@link FormattedCharSequence} instances across frames while a sign is
+ * unchanged, so keeping layouts keyed by sequence identity avoids re-running
+ * {@code Font.prepareText} and prevents repeated glyph-pool uploads.
+ * Obfuscated text is never cached. Bounded to prevent leaks across long
+ * sessions and cleared on font reload via {@link #clear()}. Render thread only.
  */
 public final class SignTextCache {
-	private static final int SETS = 1024;
-	private static final int MASK = SETS - 1;
-	private static final int SLOTS = SETS * 2;
-	private static final Entry[] TABLE = new Entry[SLOTS];
-	private static int generation;
-	/** Reusable single-element probe for obfuscated text (never stored in TABLE). */
+	private static final int MAX_ENTRIES = 4096;
+	private static final IdentityHashMap<FormattedCharSequence, Entry> CACHE = new IdentityHashMap<>(256);
+	/** Reusable single-element probe for obfuscated text (never stored in CACHE). */
 	private static final Entry SCRATCH = new Entry();
 
 	public static final class Entry {
-		@Nullable FormattedCharSequence seq;
 		float x;
 		float y;
 		int color;
 		boolean dropShadow;
 		int backgroundColor;
 		int outlineColor;
-		int generation;
+		boolean obfuscated;
 		public Font.@Nullable PreparedText main;
 		public Font.@Nullable PreparedText outline;
-		long lastUse;
+		/** Optional second variant if the exact same FormattedCharSequence is rendered at two coordinates/colors. */
+		@Nullable Entry next;
 
-		boolean matches(FormattedCharSequence seq, float x, float y, int color, boolean dropShadow, int bg, int outline, int gen) {
-			return this.generation == gen && this.seq == seq && this.x == x && this.y == y && this.color == color
+		boolean matches(float x, float y, int color, boolean dropShadow, int bg, int outline) {
+			return this.x == x && this.y == y && this.color == color
 					&& this.dropShadow == dropShadow && this.backgroundColor == bg && this.outlineColor == outline;
 		}
 	}
-
-	private static long clock;
 
 	private SignTextCache() {}
 
@@ -56,50 +53,54 @@ public final class SignTextCache {
 		boolean dropShadow = submit.dropShadow();
 		int bg = submit.backgroundColor();
 		int outlineColor = submit.outlineColor();
-		int gen = generation;
-		int h = System.identityHashCode(seq) ^ (Float.floatToIntBits(y) * 31) ^ (Float.floatToIntBits(x) * 17) ^ (color * 13) ^ (outlineColor * 7);
-		int base = (mix(h) & MASK) << 1;
 
-		Entry e0 = TABLE[base];
-		if (e0 != null && e0.matches(seq, x, y, color, dropShadow, bg, outlineColor, gen)) {
-			e0.lastUse = ++clock;
-			return e0;
-		}
-		Entry e1 = TABLE[base + 1];
-		if (e1 != null && e1.matches(seq, x, y, color, dropShadow, bg, outlineColor, gen)) {
-			e1.lastUse = ++clock;
-			return e1;
+		Entry head = CACHE.get(seq);
+		if (head != null) {
+			if (head.obfuscated) {
+				fill(SCRATCH, font, seq, x, y, color, dropShadow, bg, outlineColor);
+				return SCRATCH;
+			}
+			for (Entry e = head; e != null; e = e.next) {
+				if (e.matches(x, y, color, dropShadow, bg, outlineColor)) {
+					return e;
+				}
+			}
+			// Same sequence drawn with a different position/color (rare): chain up to 4 variants.
+			int chain = 0;
+			Entry tail = head;
+			while (tail.next != null) {
+				tail = tail.next;
+				chain++;
+			}
+			Entry target = chain < 3 ? (tail.next = new Entry()) : tail;
+			fill(target, font, seq, x, y, color, dropShadow, bg, outlineColor);
+			return target;
 		}
 
-		// Obfuscated text animates every frame: never cache.
+		if (CACHE.size() >= MAX_ENTRIES) {
+			CACHE.clear();
+		}
 		if (isObfuscated(seq)) {
-			fill(SCRATCH, font, seq, x, y, color, dropShadow, bg, outlineColor, -1);
+			Entry marker = new Entry();
+			marker.obfuscated = true;
+			CACHE.put(seq, marker);
+			fill(SCRATCH, font, seq, x, y, color, dropShadow, bg, outlineColor);
 			return SCRATCH;
 		}
-
-		Entry target;
-		if (e0 == null || e0.generation != gen) {
-			target = e0 != null ? e0 : (TABLE[base] = new Entry());
-		} else if (e1 == null || e1.generation != gen) {
-			target = e1 != null ? e1 : (TABLE[base + 1] = new Entry());
-		} else {
-			target = e0.lastUse <= e1.lastUse ? e0 : e1;
-		}
-		fill(target, font, seq, x, y, color, dropShadow, bg, outlineColor, gen);
-		target.lastUse = ++clock;
-		return target;
+		Entry entry = new Entry();
+		fill(entry, font, seq, x, y, color, dropShadow, bg, outlineColor);
+		CACHE.put(seq, entry);
+		return entry;
 	}
 
 	private static void fill(Entry entry, Font font, FormattedCharSequence seq, float x, float y, int color,
-			boolean dropShadow, int bg, int outlineColor, int gen) {
-		entry.seq = seq;
+			boolean dropShadow, int bg, int outlineColor) {
 		entry.x = x;
 		entry.y = y;
 		entry.color = color;
 		entry.dropShadow = dropShadow;
 		entry.backgroundColor = bg;
 		entry.outlineColor = outlineColor;
-		entry.generation = gen;
 		if (outlineColor == 0) {
 			entry.outline = null;
 			entry.main = font.prepareText(seq, x, y, color, dropShadow, false, bg);
@@ -113,24 +114,9 @@ public final class SignTextCache {
 		return !seq.accept((index, style, codePoint) -> !style.isObfuscated());
 	}
 
-	private static int mix(int h) {
-		h ^= (h >>> 16);
-		h *= 0x7feb352d;
-		h ^= (h >>> 15);
-		return h;
-	}
-
 	/** Fonts reloaded or options changed: drop all cached sign text layouts. */
 	public static void clear() {
-		generation++;
-		for (int i = 0; i < TABLE.length; i++) {
-			Entry e = TABLE[i];
-			if (e != null) {
-				e.seq = null;
-				e.main = null;
-				e.outline = null;
-			}
-		}
+		CACHE.clear();
 	}
 }
 //#endif

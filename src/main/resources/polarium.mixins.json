@@ -90,7 +90,8 @@
 		"BiomeColorCacheMixin",
 		"ColormapInvalidateMixin",
 		"ParticleLightMixin",
-		"BiomeColorsMixin"
+		"BiomeColorsMixin",
+		"BlockEntityCullMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
