@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.1+healthindicators
+
+- Minecraft 26.1.2 to 26.3 (0.33.1 for 26.4): the game no longer freezes with Health Indicators installed. That mod keeps every entity's render state in one shared map while the state is made, which only works on one thread; Polarium now makes entity render states on the render thread when it is installed, as it already does with Entity Model Features and Figura.
+
 ## 0.32.1
 
 - Minecraft 26.1.2, 26.2 and 26.3: the game no longer crashes at startup when Moonrise is installed. Moonrise rewrites Entity.collide, so Polarium skips its primed-TNT collision shortcut there instead of failing to load.
