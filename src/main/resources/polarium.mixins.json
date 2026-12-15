@@ -6,7 +6,10 @@
 	"compatibilityLevel": "JAVA_${mixin_java}",
 	"mixins": [
 		"PackZipOwnerMixin",
-		"PackZipEntriesMixin"
+		"PackZipEntriesMixin",
+		"PalettedContainerReencodeMixin",
+		"SurfaceRulesSequenceMixin",
+		"DensityFunctionsAp2Mixin"
 	],
 	"client": [
 		"ItemFrameModelMixin",
@@ -92,7 +95,8 @@
 		"ParticleLightMixin",
 		"BiomeColorsMixin",
 		"BlockEntityCullMixin",
-		"ChunkSectionsToRenderMixin"
+		"ChunkSectionsToRenderMixin",
+		"VisGraphFloodFillMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

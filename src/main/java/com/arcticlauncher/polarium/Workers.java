@@ -69,9 +69,9 @@ public final class Workers {
 
 	private Workers() {}
 
-	/** How many entities the level has this frame: sets how many helpers take part. */
+	/** How many entities the level has this frame: sets how many helpers take part (0 below 64 so normal gameplay never wakes/spins workers). */
 	public static void load(int entities) {
-		active = Math.max(1, Math.min(HELPERS, entities / ENTITIES_PER_HELPER));
+		active = entities < 64 ? 0 : Math.max(1, Math.min(HELPERS, entities / ENTITIES_PER_HELPER));
 	}
 
 	/** Signal that the frame's parallel work is finished so helpers park immediately instead of spinning during present/GPU wait. */
@@ -196,13 +196,14 @@ public final class Workers {
 			return;
 		}
 		Thread caller = Thread.currentThread();
-		if (count == 1 || caller instanceof Helper || !OWNER.compareAndSet(null, caller)) {
+		int helpers = Math.min(active, count - 1);
+		if (helpers <= 0 || caller instanceof Helper || !OWNER.compareAndSet(null, caller)) {
 			// One job, a job of a batch asking for more, or another thread's batch running: done here.
 			runHere(jobs);
 			return;
 		}
 		try {
-			Batch batch = new Batch(jobs, caller, Math.min(active, count - 1));
+			Batch batch = new Batch(jobs, caller, helpers);
 			long start = TIMING ? System.nanoTime() : 0;
 			resting = false;
 			current = batch;
@@ -249,11 +250,12 @@ public final class Workers {
 	 */
 	public static Started start(List<Runnable> jobs) {
 		Thread caller = Thread.currentThread();
-		if (jobs.isEmpty() || caller instanceof Helper || !OWNER.compareAndSet(null, caller)) {
+		int helpers = Math.min(active, jobs.size());
+		if (helpers <= 0 || jobs.isEmpty() || caller instanceof Helper || !OWNER.compareAndSet(null, caller)) {
 			runHere(jobs);
 			return DONE;
 		}
-		Batch batch = new Batch(jobs, caller, Math.min(active, jobs.size()));
+		Batch batch = new Batch(jobs, caller, helpers);
 		resting = false;
 		current = batch;
 		for (int i = 0; i < batch.helpers; i++) {

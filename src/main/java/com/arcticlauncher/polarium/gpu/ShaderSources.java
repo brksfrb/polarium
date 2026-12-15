@@ -98,8 +98,19 @@ public final class ShaderSources {
 				vec4 polarium_sec = texelFetch(PolariumInstances, gl_BaseInstanceARB);
 				    vec3 pos = Position + polarium_sec.xyz + CameraOffset;
 				    polarium_ChunkVisibility = polarium_sec.w;""");
-		result = result.replace("gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);",
-				"gl_Position = ProjMat * (ModelViewMat * vec4(pos, 1.0));");
+		String oldMvp = "gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);";
+		if (!result.contains(oldMvp)) {
+			return null;
+		}
+		result = result.replace(oldMvp, "gl_Position = ModelViewMat * vec4(pos, 1.0);");
+		String oldFog = """
+				sphericalVertexDistance = fog_spherical_distance(pos);
+				    cylindricalVertexDistance = fog_cylindrical_distance(pos);""";
+		String newFog = """
+				float polarium_xz2 = dot(pos.xz, pos.xz);
+				    sphericalVertexDistance = sqrt(polarium_xz2 + pos.y * pos.y);
+				    cylindricalVertexDistance = max(sqrt(polarium_xz2), abs(pos.y));""";
+		result = result.replace(oldFog, newFog);
 		return result;
 	}
 

@@ -206,6 +206,7 @@ public final class TerrainMultiDraw {
 	}
 
 	public static @Nullable ChunkSectionsToRender prepare(
+			Matrix4fc projectionMatrix,
 			Matrix4fc modelView,
 			BlockPos cameraBlockPos,
 			GpuTextureView textureView,
@@ -217,7 +218,7 @@ public final class TerrainMultiDraw {
 			return null;
 		}
 		try {
-			return prepareInternal(modelView, cameraBlockPos, textureView, dispatcher, visibleSections);
+			return prepareInternal(projectionMatrix, modelView, cameraBlockPos, textureView, dispatcher, visibleSections);
 		} catch (RuntimeException | LinkageError e) {
 			LOG.warn("Polarium: multi-draw terrain failed; falling back to vanilla terrain rendering", e);
 			disabled = true;
@@ -227,6 +228,7 @@ public final class TerrainMultiDraw {
 	}
 
 	private static ChunkSectionsToRender prepareInternal(
+			Matrix4fc projectionMatrix,
 			Matrix4fc modelView,
 			BlockPos cameraBlockPos,
 			GpuTextureView textureView,
@@ -323,7 +325,7 @@ public final class TerrainMultiDraw {
 			}
 		}
 
-		SHARED_MODEL_VIEW.set(modelView);
+		projectionMatrix.mul(modelView, SHARED_MODEL_VIEW);
 		SINGLE_INFO[0] = new DynamicUniforms.ChunkSectionInfo(
 				SHARED_MODEL_VIEW, 0, 0, 0, 1.0f, textureView.getWidth(0), textureView.getHeight(0));
 		GpuBufferSlice[] singleSlice = RenderSystem.getDynamicUniforms().writeChunkSections(SINGLE_INFO);

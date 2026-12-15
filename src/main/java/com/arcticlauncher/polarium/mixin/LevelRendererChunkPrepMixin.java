@@ -151,6 +151,7 @@ abstract class LevelRendererChunkPrepMixin {
 	private void polarium$fastPrepareChunkRenders(Matrix4fc modelView, CallbackInfoReturnable<ChunkSectionsToRender> cir) {
 		GpuTextureView textureView = this.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
 		ChunkSectionsToRender multi = com.arcticlauncher.polarium.gpu.TerrainMultiDraw.prepare(
+				this.levelRenderState.cameraRenderState.projectionMatrix,
 				modelView,
 				this.levelRenderState.cameraRenderState.blockPos,
 				textureView,
