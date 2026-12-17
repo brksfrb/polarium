@@ -431,6 +431,12 @@ public final class GpuText implements GpuFeature {
 	 */
 	private static @Nullable Identifier shaderFor(RenderType type) {
 		Identifier shader = twinShader(type);
+		//#if MC >= 26.4
+		if (shader != null && inTransparencyStages(type)) {
+			// Left to the game: it draws them in each transparency stage with that stage's pipeline.
+			return null;
+		}
+		//#endif
 		return shader != null && InstancedPipelines.ready(InstancedPipelines.pipeline(type), shader, LAYOUT, SLOT_FORMAT, ITEM_FORMAT) ? shader : null;
 	}
 
@@ -478,18 +484,34 @@ public final class GpuText implements GpuFeature {
 	}
 
 	//#if MC >= 26.3
-	/** 26.3: into the game's open pass (the group's transparency stage, if any, is the game's to apply). */
+	//#if MC >= 26.4
+	/**
+	 * Whether the game draws text of {@code type} in its transparency stages (Improved Transparency:
+	 * 26.4 puts name tags and texts in the oitTranslucent phase and draws it once per OitStage, each
+	 * with the stage's own pipeline). This version of Polarium has no stage twins for text, so it
+	 * never takes those: drawn with the plain twin they would be wrong in every stage.
+	 */
+	private static boolean inTransparencyStages(RenderType type) {
+		return type.hasBlending() && net.minecraft.client.Minecraft.getInstance().gameRenderer.useImprovedTransparency();
+	}
+	//#endif
+
+	/** 26.3: into the game's open pass, in its transparency stage, if any (see Drawer#compiled). */
 	@Override
 	public void executeGroup(int groupIndex, RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage) {
 		this.pass = pass;
+		this.stage = stage;
 		try {
 			executeGroup(groupIndex);
 		} finally {
 			this.pass = null;
+			this.stage = null;
 		}
 	}
 
 	private @Nullable RenderPass pass;
+	/** The group's transparency stage, if any (26.4 draws the oitTranslucent phase once per stage). */
+	private net.minecraft.client.renderer.oit.@Nullable OitStage stage;
 	//#endif
 
 	@Override
@@ -640,7 +662,9 @@ public final class GpuText implements GpuFeature {
 			//#if MC >= 26.4
 			// Its own (async) compile in the subpass it was made for; in any other (a mod's own layout,
 			// like TaCZ's hand stencil) compiled for it on first use, like the game's own pipeline there.
-			return InstancedPipelines.compiledFor(batch.pipeline, null, active);
+			// In a transparency stage only a stage twin may draw, never the plain twin (see PassGuard#stageTwin):
+			// text has none in this version, so a tag that got there anyway is given back to the game.
+			return InstancedPipelines.compiledFor(batch.pipeline, stage, active);
 			//#else
 			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
 			return InstancedPipelines.compiled(batch.pipeline);
@@ -659,7 +683,7 @@ public final class GpuText implements GpuFeature {
 		@Override
 		public void unfit(Batch batch) {
 			//#if MC >= 26.4
-			InstancedPipelines.unfit(batch.pipeline, null, active);
+			InstancedPipelines.unfit(batch.pipeline, stage, active);
 			//#endif
 		}
 
@@ -713,6 +737,7 @@ public final class GpuText implements GpuFeature {
 		try {
 			//#if MC >= 26.4
 			drawer.active = pass.activeSubpass();
+			InstancedPipelines.checkCache();
 			InstancedPipelines.noteSubpass(drawer.active);
 			//#endif
 			PassGuard.drawGroup(batches, drawer);

@@ -3,6 +3,7 @@
 ## 0.33.2
 
 - Minecraft 26.4: no more crash when a mod draws the first-person hand in a render pass of its own (TaCZ's "hand stencil", crash group 1058/1055). Polarium set its instanced pipeline, compiled for the game's "Color + Depth" subpass, in that pass; RenderPearl refused it, the batch's debug group stayed open, and closing the pass killed the frame. Polarium now draws each model and name tag batch with its pipeline compiled for the pass's active subpass, the way the game draws its own render types: the first time it meets another subpass it compiles its pipeline for it and keeps it. Nothing Polarium takes onto the GPU is dropped, and no pass turns the GPU path off.
+- Minecraft 26.4: with Improved Transparency, name tags in the game's transparency stages are left to the game (Polarium has no stage pipelines for text in this version and never draws a stage with its plain one). A model whose instanced pipeline can't be compiled for a pass is handed back to the game only until the next resource reload, and crowd players using it are recorded again at once so the game draws them from the next frame. The note about drawing into a mod's own render pass is logged once per layout, not every frame.
 - Minecraft 26.3 and 26.4: every debug group Polarium opens in the game's pass is closed even when its draw throws, each under its own name, so a failed draw can no longer leave the pass broken, and turning the GPU path off after an error can't throw itself.
 
 ## 0.33.1
