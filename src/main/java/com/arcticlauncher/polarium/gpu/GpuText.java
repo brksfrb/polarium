@@ -132,8 +132,7 @@ public final class GpuText implements GpuFeature {
 	public void beginGroup(boolean strictlyOrdered) {
 		List<Batch> group = new ArrayList<>();
 		groups.add(group);
-		// A frame whose pass was a mod's own last time (see PassGuard) leaves its tags to the game.
-		current = PassGuard.CONTEXTS.capturing() ? group : null;
+		current = group;
 	}
 
 	@Override
@@ -600,18 +599,7 @@ public final class GpuText implements GpuFeature {
 	/** 26.3: into the game's open pass (the group's transparency stage, if any, is the game's to apply). */
 	@Override
 	public void executeGroup(int groupIndex, RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage) {
-		//#if MC >= 26.4
-		boolean known;
-		try {
-			known = InstancedPipelines.knownSubpass(pass.activeSubpass());
-		} catch (RuntimeException e) {
-			known = false;
-		}
-		PassGuard.CONTEXTS.observe(known);
-		if (!known) {
-			return;
-		}
-		//#endif
+		// Any pass, the game's or a mod's own layout: the tags draw with twins compiled for its subpass (see PassGuard).
 		this.pass = pass;
 		this.stage = stage;
 		try {
@@ -765,16 +753,24 @@ public final class GpuText implements GpuFeature {
 		@Nullable GpuBuffer items;
 		@Nullable GpuBuffer tagData;
 		RenderSystem.@Nullable AutoStorageIndexBuffer indices;
+		//#if MC >= 26.4
+		com.mojang.renderpearl.api.pipeline.RenderPassLayout.@Nullable Subpass active;
+		//#endif
+
+		@Override
+		public boolean empty(Batch batch) {
+			return batch.count == 0;
+		}
 
 		@Override
 		public @Nullable CompiledRenderPipeline compiled(Batch batch) {
-			if (batch.count == 0) {
-				return null;
-			}
-			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
 			//#if MC >= 26.4
-			return InstancedPipelines.compiled(batch.pipeline, stage);
+			// Its own (async) compile in the subpass it was made for (COLOR_ONLY for see-through tags);
+			// in any other (COLOR_DEPTH in the hand / GUI pass, a mod's own layout) compiled for it on
+			// first use, like the game's own pipeline there.
+			return InstancedPipelines.compiledFor(batch.pipeline, stage, active);
 			//#else
+			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
 			PreparedRenderType type = batch.prepared;
 			RenderPipeline stagePipe = stage != null && type.oitPipelineSet() != null
 					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(stage), twinShader(batch.type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT)
@@ -786,15 +782,17 @@ public final class GpuText implements GpuFeature {
 		@Override
 		public boolean fits(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
 			//#if MC >= 26.4
-			return InstancedPipelines.fits(compiled, batch.pipeline, stage, pass.activeSubpass());
+			return InstancedPipelines.fits(compiled, active);
 			//#else
 			return true;
 			//#endif
 		}
 
 		@Override
-		public void misfit(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
-			InstancedPipelines.reject(batch.pipeline);
+		public void unfit(Batch batch) {
+			//#if MC >= 26.4
+			InstancedPipelines.unfit(batch.pipeline, stage, active);
+			//#endif
 		}
 
 		@Override
@@ -849,8 +847,15 @@ public final class GpuText implements GpuFeature {
 		drawer.tagData = tagData;
 		drawer.indices = indices;
 		try {
+			//#if MC >= 26.4
+			drawer.active = pass.activeSubpass();
+			InstancedPipelines.noteSubpass(drawer.active);
+			//#endif
 			PassGuard.drawGroup(batches, drawer);
 		} finally {
+			//#if MC >= 26.4
+			drawer.active = null;
+			//#endif
 			drawer.pass = null;
 			drawer.stage = null;
 			drawer.items = null;

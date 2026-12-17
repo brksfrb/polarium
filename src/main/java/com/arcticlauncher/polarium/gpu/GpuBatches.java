@@ -88,10 +88,14 @@ public final class GpuBatches implements GpuFeature {
 		/** Its entities' textures are cells of this atlas, bound in place of Sampler0 (null: the render type's own). */
 		@Nullable GpuTextureView atlas;
 		final InstanceData data = new InstanceData();
+		/** Its debug group's name, fixed for this render type (see {@link PassGuard#debugLabel}). */
+		java.util.function.Supplier<String> debugLabel = NO_LABEL;
 		int instances;
 		int firstTexel;
 		long drawOffset;
 	}
+
+	private static final java.util.function.Supplier<String> NO_LABEL = PassGuard.debugLabel("");
 
 	/** {@code evictIdleMeshes} runs every {@link #MESH_IDLE_FRAMES} frames, to free meshes no longer drawn. */
 	GpuBatches(String label, Runnable evictIdleMeshes) {
@@ -125,11 +129,8 @@ public final class GpuBatches implements GpuFeature {
 
 	/** True when a group is being prepared and the GPU path is on. */
 	boolean preparing() {
-		return current != null && !disabled && capturing;
+		return current != null && !disabled;
 	}
-
-	/** Whether this frame's context draws into passes Polarium can draw in (see {@link PassGuard.Contexts}). */
-	private boolean capturing = true;
 
 	/** The game is about to prepare a group of model submits. */
 	@Override
@@ -138,7 +139,6 @@ public final class GpuBatches implements GpuFeature {
 		List<Batch> group = new ArrayList<>();
 		groups.add(group);
 		current = group;
-		capturing = PassGuard.CONTEXTS.capturing();
 	}
 
 	@Override
@@ -183,6 +183,9 @@ public final class GpuBatches implements GpuFeature {
 		if (batch == null) {
 			batch = spare.isEmpty() ? new Batch() : spare.removeLast();
 			batch.prepared = preparedType;
+			//#if MC >= 26.3
+			batch.debugLabel = PassGuard.debugLabel(preparedType.name());
+			//#endif
 			batch.pipeline = InstancedPipelines.twin(InstancedPipelines.pipeline(preparedType), mesh.vertexShader);
 			//#if MC >= 26.3 && MC < 26.4
 			if (preparedType.oitPipelineSet() != null) {
@@ -304,20 +307,8 @@ public final class GpuBatches implements GpuFeature {
 	/** Draw group {@code groupIndex} into the game's open pass (in transparency stage {@code stage}, if any). */
 	@Override
 	public void executeGroup(int groupIndex, RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage) {
-		//#if MC >= 26.4
-		// A pass of a mod's own layout (TaCZ's hand stencil): none of the twins fit it. Draw nothing
-		// into it, and let the game take this context's models from the next frame on.
-		boolean known;
-		try {
-			known = InstancedPipelines.knownSubpass(pass.activeSubpass());
-		} catch (RuntimeException e) {
-			known = false;
-		}
-		PassGuard.CONTEXTS.observe(known);
-		if (!known) {
-			return;
-		}
-		//#endif
+		// Whatever pass it is (the game's or a mod's own layout, like TaCZ's hand stencil), the batches
+		// draw in it with their twins compiled for its subpass (see PassGuard): nothing captured is lost.
 		this.pass = pass;
 		this.stage = stage;
 		try {
@@ -522,8 +513,9 @@ public final class GpuBatches implements GpuFeature {
 	 * A group's batches into the game's own render pass, each one instanced draw set up the way
 	 * the game draws its render type (PreparedRenderType.draw): compiled pipeline (the stage's
 	 * transparency pipeline in an OIT stage), scissor, default uniforms, dynamic transforms and
-	 * textures, plus the instances and the batch's draw data. {@link PassGuard#drawGroup} keeps the
-	 * pass balanced and skips pipelines that don't fit its subpass. One per GpuBatches, reused.
+	 * textures, plus the instances and the batch's draw data. On 26.4 each batch draws with its
+	 * twin compiled for the pass's active subpass; {@link PassGuard#drawGroup} keeps the pass balanced
+	 * and never sets a pipeline that doesn't fit it. One per GpuBatches, reused.
 	 */
 	private static final class Drawer implements PassGuard.Target<Batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline> {
 		private @Nullable RenderPass pass;
@@ -531,8 +523,9 @@ public final class GpuBatches implements GpuFeature {
 		private @Nullable GpuBuffer instances;
 		private @Nullable GpuBuffer draws;
 		private RenderSystem.@Nullable AutoStorageIndexBuffer indices;
-		private @Nullable String label;
-		private final java.util.function.Supplier<String> debugLabel = () -> label;
+		//#if MC >= 26.4
+		private com.mojang.renderpearl.api.pipeline.RenderPassLayout.@Nullable Subpass active;
+		//#endif
 
 		void drawInto(RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage, GpuBuffer instances, GpuBuffer draws) {
 			this.pass = pass;
@@ -540,9 +533,16 @@ public final class GpuBatches implements GpuFeature {
 			this.instances = instances;
 			this.draws = draws;
 			this.indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+			//#if MC >= 26.4
+			this.active = pass.activeSubpass();
+			InstancedPipelines.noteSubpass(active);
+			//#endif
 		}
 
 		void done() {
+			//#if MC >= 26.4
+			active = null;
+			//#endif
 			pass = null;
 			stage = null;
 			instances = null;
@@ -552,12 +552,14 @@ public final class GpuBatches implements GpuFeature {
 
 		@Override
 		public @Nullable CompiledRenderPipeline compiled(Batch batch) {
+			//#if MC >= 26.4
+			// The twin's own (async) compile in the subpass it was made for; in any other subpass the
+			// twin compiled for it on first use, like the game's own pipeline there (see PassGuard).
+			return InstancedPipelines.compiledFor(batch.pipeline, stage, active);
+			//#else
 			// Never RenderSystem.getCompiledPipeline: on a twin not in the game's cache it waits on the
 			// compile, forever if that stalls (crash 596). One not compiled (yet) isn't drawn: the game's
 			// pipelines draw entities until their twins are ready (InstancedPipelines.ready).
-			//#if MC >= 26.4
-			return InstancedPipelines.compiled(batch.pipeline, stage);
-			//#else
 			PreparedRenderType type = batch.prepared;
 			RenderPipeline pipeline = stage != null && type.oitPipelineSet() != null
 					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(stage), batch.mesh.vertexShader)
@@ -569,21 +571,22 @@ public final class GpuBatches implements GpuFeature {
 		@Override
 		public boolean fits(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
 			//#if MC >= 26.4
-			return InstancedPipelines.fits(compiled, batch.pipeline, stage, pass.activeSubpass());
+			return InstancedPipelines.fits(compiled, active);
 			//#else
 			return true;
 			//#endif
 		}
 
 		@Override
-		public void misfit(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
-			InstancedPipelines.reject(batch.pipeline);
+		public void unfit(Batch batch) {
+			//#if MC >= 26.4
+			InstancedPipelines.unfit(batch.pipeline, stage, active);
+			//#endif
 		}
 
 		@Override
 		public void open(Batch batch) {
-			label = "Polarium instanced " + batch.prepared.name();
-			pass.pushDebugGroup(debugLabel);
+			pass.pushDebugGroup(batch.debugLabel);
 		}
 
 		@Override

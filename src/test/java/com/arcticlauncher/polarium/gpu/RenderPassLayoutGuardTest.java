@@ -59,20 +59,71 @@ class RenderPassLayoutGuardTest {
 		assertTrue(PassGuard.isKnown(same, new Object[] {game}));
 	}
 
+	/**
+	 * Every vanilla layout and subpass is the game's own: every static in RenderPassLayouts (all
+	 * subpasses of COLOR_ONLY, DEPTH_ONLY, COLOR_DEPTH, WATER_MASK, OIT, and the OIT_* subpasses)
+	 * and every OitStage's. Found by reflection, so a layout the game adds is checked too. A boat's
+	 * WATER_MASK pass made the world "foreign" before.
+	 */
 	@Test
-	void polariumKnowsTheGamesOwnSubpassesOnly() throws Exception {
+	void everyVanillaRenderPassLayoutIsKnown() throws Exception {
 		Class<?> layout = layoutClass();
 		assumeTrue(layout != null && hasSubpasses(layout), "no RenderPearl subpasses before 26.4");
 		Class<?> subpassClass = Class.forName("com.mojang.renderpearl.api.pipeline.RenderPassLayout$Subpass");
 		Method known = InstancedPipelines.class.getDeclaredMethod("knownSubpass", subpassClass);
 		known.setAccessible(true);
-		assertEquals(true, known.invoke(null, colorDepth(layout)));
-		Object colorOnly = Class.forName("net.minecraft.client.renderer.RenderPassLayouts").getField("COLOR_ONLY").get(null);
-		assertEquals(true, known.invoke(null, layout.getMethod("subpass", int.class).invoke(colorOnly, 0)));
+		Class<?> layouts = Class.forName("net.minecraft.client.renderer.RenderPassLayouts");
+		java.util.List<String> checked = new java.util.ArrayList<>();
+		for (java.lang.reflect.Field field : layouts.getFields()) {
+			if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+				continue;
+			}
+			Object value = field.get(null);
+			if (layout.isInstance(value)) {
+				java.util.List<?> subpasses = (java.util.List<?>) layout.getMethod("subpasses").invoke(value);
+				assertFalse(subpasses.isEmpty(), field.getName());
+				for (Object subpass : subpasses) {
+					assertEquals(true, known.invoke(null, subpass), field.getName() + " " + subpass);
+				}
+				checked.add(field.getName());
+			} else if (subpassClass.isInstance(value)) {
+				assertEquals(true, known.invoke(null, value), field.getName());
+				checked.add(field.getName());
+			}
+		}
+		assertTrue(checked.containsAll(java.util.List.of("COLOR_ONLY", "DEPTH_ONLY", "COLOR_DEPTH", "WATER_MASK", "OIT",
+				"OIT_DEPTH_BOUNDS_SUBPASS", "OIT_DEPTH_BOUNDS_CULL_SUBPASS", "OIT_TRANSMITTANCE_SUBPASS", "OIT_ACCUMULATE_SUBPASS",
+				"OIT_COMPOSITE_SUBPASS")), checked.toString());
 		for (Object stage : Class.forName("net.minecraft.client.renderer.oit.OitStage").getEnumConstants()) {
-			assertEquals(true, known.invoke(null, stage.getClass().getMethod("subpass").invoke(stage)));
+			assertEquals(true, known.invoke(null, stage.getClass().getMethod("subpass").invoke(stage)), stage.toString());
 		}
 		assertEquals(false, known.invoke(null, subpass(layout, "TaCZ hand stencil", "D32_FLOAT_S8_UINT")));
+	}
+
+	/** Polarium's twin caches (PassGuard.Variants) find the real subpasses by equality, like RenderPearl. */
+	@Test
+	void variantsFindRealSubpassesByEquality() throws Exception {
+		Class<?> layout = layoutClass();
+		assumeTrue(layout != null && hasSubpasses(layout), "no RenderPearl subpasses before 26.4");
+		PassGuard.Variants<Object, String> variants = new PassGuard.Variants<>();
+		int[] compiles = {0};
+		PassGuard.Compiler<Object, String> compiler = new PassGuard.Compiler<>() {
+			@Override
+			public String compile(Object subpass) {
+				compiles[0]++;
+				return "compiled for " + subpass;
+			}
+
+			@Override
+			public boolean isClosed(String compiled) {
+				return false;
+			}
+		};
+		Object tacz = subpass(layout, "TaCZ hand stencil", "D32_FLOAT_S8_UINT");
+		String first = variants.get(tacz, compiler);
+		assertEquals(first, variants.get(subpass(layout, "TaCZ hand stencil", "D32_FLOAT_S8_UINT"), compiler));
+		variants.get(colorDepth(layout), compiler);
+		assertEquals(2, compiles[0]);
 	}
 
 	private static boolean hasSubpasses(Class<?> layout) {

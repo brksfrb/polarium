@@ -5,21 +5,25 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Keeps Polarium's draws into a render pass the game (or another mod) opened safe.
+ * Keeps Polarium's draws into a render pass the game (or another mod) opened safe and complete.
  *
  * From 26.3 the game opens the pass and Polarium draws its batches into it. On 26.4 a compiled
- * pipeline only fits the subpass it was compiled for, and mods open passes of their own layout
- * (TaCZ's "hand stencil" around the first-person hand, crash group 1058): setting a pipeline
- * there throws. Two parts:
+ * pipeline only fits the subpass it was compiled for, and the pass a frame's models end up in is
+ * only known once they are drawn: the hand and the screen share one submit storage and are drawn
+ * in COLOR_DEPTH or in a pass a mod opened with its own layout (TaCZ's "hand stencil", crash group
+ * 1058); the world draws in the game's other layouts too (WATER_MASK, the transparency stages).
+ * Polarium's models are captured before any pass is open, so the decision can't be made then.
+ * Instead, a batch is drawn with its twin compiled for whatever subpass is active, exactly like
+ * the game draws its own render types (PreparedRenderType: RenderSystem.getCompiledPipeline(pipeline,
+ * pass.activeSubpass()), compiling on first use): see {@link Variants}. Two parts:
  *
  * <ul>
- * <li>{@link #drawGroup}: a batch whose pipeline doesn't fit the active subpass isn't drawn, and
- * each batch's debug group is closed whatever its draw throws, so the game can still close the
- * pass ("Render pass had debug groups left open!" killed the frame before).</li>
- * <li>The frame contexts (the game's submit storages: the world, the hand): a context whose pass
- * was foreign last time isn't taken onto the GPU at all, so the game draws those models itself,
- * in whatever pass it is given. Only that context: the world keeps the GPU path, and the hand gets
- * it back once its pass is the game's again.</li>
+ * <li>{@link #drawGroup}: each batch is drawn with the pipeline compiled for the active subpass;
+ * none is ever set in a subpass it doesn't fit, and each batch's debug group is closed whatever its
+ * draw throws, so the game can still close the pass ("Render pass had debug groups left open!"
+ * killed the frame before).</li>
+ * <li>{@link Variants}: a twin's compiled pipelines by subpass, filled on first use and reused,
+ * without allocating once filled.</li>
  * </ul>
  *
  * No Minecraft types, so the rules can be tested without the game. Render thread only.
@@ -29,14 +33,22 @@ public final class PassGuard {
 
 	/** One group's batches drawn into the game's pass (implemented over the real RenderPass). */
 	public interface Target<B, C> {
-		/** The compiled pipeline to draw {@code batch} with; null: not ready, skip it. */
+		/** Whether {@code batch} has nothing to draw this time (no instances): passed over. */
+		default boolean empty(B batch) {
+			return false;
+		}
+
+		/**
+		 * The compiled pipeline to draw {@code batch} with in the pass's active subpass (compiled for
+		 * it now if it is the first time); null: it can't be drawn in this subpass at all.
+		 */
 		@Nullable C compiled(B batch);
 
-		/** Whether {@code compiled} ({@code batch}'s pipeline) can be set in the pass as it is now (its active subpass). */
+		/** Whether {@code compiled} can be set in the pass as it is now (its active subpass): the last check before setting it. */
 		boolean fits(B batch, C compiled);
 
-		/** {@code batch} wasn't drawn: its pipeline doesn't fit the active subpass. */
-		void misfit(B batch, C compiled);
+		/** {@code batch} couldn't be drawn in this subpass ({@link #compiled} gave nothing, or it didn't fit). */
+		void unfit(B batch);
 
 		/** Opens the batch's debug group. */
 		void open(B batch);
@@ -49,23 +61,23 @@ public final class PassGuard {
 	}
 
 	/**
-	 * Draws {@code batches} into the pass: skips those not ready or not fitting the active subpass
-	 * (nothing is set on the pass for them), and closes each debug group even when its draw throws.
-	 * A draw's exception is rethrown once its group is closed (the pass stays balanced). Allocates nothing.
+	 * Draws {@code batches} into the pass, each with its pipeline for the active subpass; never sets a
+	 * pipeline that doesn't fit it, and closes each debug group even when its draw throws. A draw's
+	 * exception is rethrown once its group is closed (the pass stays balanced). Allocates nothing.
 	 *
-	 * @return how many batches were skipped for not fitting the subpass
+	 * @return how many batches couldn't be drawn (see {@link Target#unfit})
 	 */
 	public static <B, C> int drawGroup(List<B> batches, Target<B, C> target) {
-		int misfits = 0;
+		int unfit = 0;
 		for (int i = 0, n = batches.size(); i < n; i++) {
 			B batch = batches.get(i);
-			C compiled = target.compiled(batch);
-			if (compiled == null) {
+			if (target.empty(batch)) {
 				continue;
 			}
-			if (!target.fits(batch, compiled)) {
-				misfits++;
-				target.misfit(batch, compiled);
+			C compiled = target.compiled(batch);
+			if (compiled == null || !target.fits(batch, compiled)) {
+				unfit++;
+				target.unfit(batch);
 				continue;
 			}
 			target.open(batch);
@@ -75,7 +87,7 @@ public final class PassGuard {
 				target.close();
 			}
 		}
-		return misfits;
+		return unfit;
 	}
 
 	/** RenderPearl's own rule (FrontendRenderPass.setPipeline): the subpasses are equal. */
@@ -83,7 +95,7 @@ public final class PassGuard {
 		return compiledFor == active || (compiledFor != null && compiledFor.equals(active));
 	}
 
-	/** Whether {@code active} is one of {@code known} (the game's subpasses Polarium compiles for). Allocates nothing. */
+	/** Whether {@code active} is one of {@code known} (by equality, like RenderPearl). Allocates nothing. */
 	public static boolean isKnown(@Nullable Object active, Object[] known) {
 		if (active == null) {
 			return false;
@@ -101,72 +113,124 @@ public final class PassGuard {
 		return false;
 	}
 
-	/** The frame contexts, for the game's own use. */
-	public static final Contexts CONTEXTS = new Contexts(4);
+	/**
+	 * The pipeline to draw with in the {@code active} subpass: {@code own} (the twin's own compile, if
+	 * {@code active} is the subpass it was made for and it is ready), else the twin compiled for
+	 * {@code active} (see {@link Variants}). Null only if it can't be compiled for {@code active}.
+	 */
+	public static <S, C> @Nullable C pick(@Nullable C own, S active, Variants<S, C> variants, Compiler<S, C> compiler) {
+		return own != null ? own : variants.get(active, compiler);
+	}
+
+	private static final java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String>> DEBUG_LABELS =
+			new java.util.concurrent.ConcurrentHashMap<>();
 
 	/**
-	 * Which of the game's frame contexts (submit storages) last drew into a pass Polarium can't draw
-	 * in. A frame is prepared ({@link #begin}) before its pass is opened, so what its pass was like
-	 * the last time decides whether models are taken onto the GPU ({@link #capturing}); while its
-	 * groups draw, {@link #observe} records what the pass is like now. A handful of slots by
-	 * identity, reused oldest first: no allocation.
+	 * The debug group name of a batch of {@code renderType} ("Polarium instanced <render type>"): its
+	 * own fixed one (the pass may read it any time later, so nothing shared may change under it),
+	 * made once per render type, so pushing it allocates nothing.
 	 */
-	public static final class Contexts {
-		private final Object[] keys;
-		/** The pass was foreign last time: don't capture this time. */
-		private final boolean[] skip;
-		/** A foreign pass seen since this context's frame began. */
-		private final boolean[] seen;
-		private int current = -1;
-		private int next;
-
-		public Contexts(int slots) {
-			keys = new Object[slots];
-			skip = new boolean[slots];
-			seen = new boolean[slots];
+	public static java.util.function.Supplier<String> debugLabel(String renderType) {
+		java.util.function.Supplier<String> label = DEBUG_LABELS.get(renderType);
+		if (label == null) {
+			label = DEBUG_LABELS.computeIfAbsent(renderType, type -> {
+				String name = "Polarium instanced " + type;
+				return () -> name;
+			});
 		}
+		return label;
+	}
 
-		/** The game starts preparing a frame of {@code context}. */
-		public void begin(Object context) {
-			int slot = -1;
-			for (int i = 0; i < keys.length; i++) {
-				if (keys[i] == context) {
-					slot = i;
-					break;
+	/** Compiles a pipeline for a subpass, the way the game compiles its own on first use in a pass. */
+	public interface Compiler<S, C> {
+		/** The pipeline compiled for {@code subpass}; null (or an exception) if it can't be. */
+		@Nullable C compile(S subpass);
+
+		/** Whether {@code compiled} was freed since (a resource reload clears the game's pipeline cache). */
+		boolean isClosed(C compiled);
+	}
+
+	/**
+	 * One twin's compiled pipelines by subpass. Filled on first use in a subpass (a mod's own layout
+	 * like TaCZ's hand stencil, or one of the game's the twin wasn't made for, like COLOR_DEPTH for a
+	 * see-through tag in the hand / GUI pass) and then reused: looking one up allocates nothing. A
+	 * pipeline freed by a resource reload is compiled again. A subpass it couldn't be compiled for is
+	 * remembered, so it isn't tried again every frame. Render thread only.
+	 */
+	public static final class Variants<S, C> {
+		private static final Object FAILED = new Object();
+		private static final Object[] NONE = {};
+
+		private Object[] subpasses = NONE;
+		private Object[] compiled = NONE;
+		private int size;
+
+		/** The pipeline for {@code subpass} (compiled with {@code compiler} if it's the first time), or null if it can't be. */
+		@SuppressWarnings("unchecked")
+		public @Nullable C get(S subpass, Compiler<S, C> compiler) {
+			int slot = find(subpass);
+			if (slot >= 0) {
+				Object found = compiled[slot];
+				if (found == FAILED) {
+					return null;
+				}
+				if (!compiler.isClosed((C) found)) {
+					return (C) found;
 				}
 			}
+			C made;
+			try {
+				made = compiler.compile(subpass);
+			} catch (RuntimeException e) {
+				made = null;
+			}
 			if (slot < 0) {
-				slot = next;
-				next = (next + 1) % keys.length;
-				keys[slot] = context;
-				skip[slot] = false;
-				seen[slot] = false;
-			} else {
-				skip[slot] = seen[slot];
-				seen[slot] = false;
+				slot = add(subpass);
 			}
-			current = slot;
+			compiled[slot] = made != null ? made : FAILED;
+			return made;
 		}
 
-		/** Whether models of the frame being prepared may go onto the GPU. */
-		public boolean capturing() {
-			return current < 0 || !skip[current];
+		/** Whether {@code subpass} was tried and couldn't be compiled for. */
+		public boolean failed(S subpass) {
+			int slot = find(subpass);
+			return slot >= 0 && compiled[slot] == FAILED;
 		}
 
-		/** A group of the current context draws into a pass Polarium can ({@code known}) or can't draw in. */
-		public void observe(boolean known) {
-			if (!known && current >= 0) {
-				seen[current] = true;
-			}
+		/** How many subpasses it has pipelines (or failures) for. */
+		public int size() {
+			return size;
 		}
 
-		/** Forget every context (a resource reload, leaving the world). */
+		/** Forget everything (compiled again on next use). */
 		public void clear() {
-			java.util.Arrays.fill(keys, null);
-			java.util.Arrays.fill(skip, false);
-			java.util.Arrays.fill(seen, false);
-			current = -1;
-			next = 0;
+			java.util.Arrays.fill(subpasses, null);
+			java.util.Arrays.fill(compiled, null);
+			size = 0;
+		}
+
+		private int find(Object subpass) {
+			for (int i = 0; i < size; i++) {
+				if (subpasses[i] == subpass) {
+					return i;
+				}
+			}
+			for (int i = 0; i < size; i++) {
+				if (subpasses[i].equals(subpass)) {
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		private int add(Object subpass) {
+			if (size == subpasses.length) {
+				int grown = Math.max(4, size * 2);
+				subpasses = java.util.Arrays.copyOf(subpasses, grown);
+				compiled = java.util.Arrays.copyOf(compiled, grown);
+			}
+			subpasses[size] = subpass;
+			return size++;
 		}
 	}
 }

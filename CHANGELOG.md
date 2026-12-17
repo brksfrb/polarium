@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.33.2
+## 0.34.0
 
-- Minecraft 26.4: no more crash when a mod draws the first-person hand in a render pass of its own (TaCZ's "hand stencil", crash group 1058/1055). Polarium set its instanced pipeline, compiled for the game's "Color + Depth" pass, in that pass; RenderPearl refused it, the batch's debug group stayed open, and closing the pass killed the frame. Polarium now checks the pass's active subpass before drawing: in a pass of a mod's own layout it draws nothing, and that frame (the hand, say) is left to the game until its pass is the game's again; the world keeps the GPU path. A batch whose pipeline doesn't fit the game's own pass goes back to the game's way for that render type, not for everything.
-- Minecraft 26.3 and 26.4: every debug group Polarium opens in the game's pass is closed even when its draw throws, so a failed draw can no longer leave the pass broken, and turning the GPU path off after an error can't throw itself.
+- Minecraft 26.4: no more crash when a mod draws the first-person hand in a render pass of its own (TaCZ's "hand stencil", crash group 1058/1055). Polarium set its instanced pipeline, compiled for the game's "Color + Depth" subpass, in that pass; RenderPearl refused it, the batch's debug group stayed open, and closing the pass killed the frame. Polarium now draws each batch with its pipeline compiled for the pass's active subpass, the way the game draws its own render types: the first time it meets another subpass (a mod's own layout, or the game's "Color + Depth" for a see-through name tag in the hand or a GUI view) it compiles its pipeline for it and keeps it. Nothing Polarium takes onto the GPU is dropped: the first-person gun and arm, crowd players, items and name tags draw in every pass, and no pass turns the GPU path off for the world or for the session.
+- Minecraft 26.3 and 26.4: every debug group Polarium opens in the game's pass is closed even when its draw throws, each under its own name, so a failed draw can no longer leave the pass broken, and turning the GPU path off after an error can't throw itself.
+- Glowing name tags: the outline and the text go onto the GPU together or not at all (the outline was drawn twice when only the text stayed on the game's way).
+- Minecraft 26.4: the terrain fragment shader rewrite is off (it was written for 26.2 and 26.3).
+- Also in this release, the performance work on main since 0.33.0: GPU-instanced enchanted gear and glint, faster particles, 26.4 transparency (OIT) and see-through name tags on the GPU path, instanced block-entity sprites and item-frame blocks, cached sign text, multi-draw terrain, and fewer per-frame allocations; on 1.8.9, armor, glint, shadow and name label batching across entities, a cached item mesh path and allocation-free chunk meshing (stepping aside for Arctic Fancy Font, Armor Hider and Mob Size).
 
 ## 0.33.1
 
