@@ -24,7 +24,24 @@ import org.jspecify.annotations.Nullable;
  * killed the frame before).</li>
  * <li>{@link Variants}: a twin's compiled pipelines by subpass, filled on first use and reused,
  * without allocating once filled.</li>
+ * <li>{@link #compiledFor}, {@link #stageTwin}, {@link #unfit}: which twin and compile a batch draws
+ * with ({@link TwinState}); a transparency stage never falls back to the base twin.</li>
  * </ul>
+ *
+ * <p>A batch whose twin can't be compiled for the active subpass is not drawn that frame, and its
+ * render type goes back to the game from the next capture on (crowds are recorded again at once,
+ * see CrowdRecipe#due) until a resource reload ({@link CacheEpoch}). It can't be drawn correctly
+ * that frame any other way: a pipeline may only be set in a pass whose subpass it was compiled for
+ * (RenderPearl's FrontendRenderPass.setPipeline throws otherwise); the twin differs from the game's
+ * own pipeline only in its vertex shader and inputs, and that shader already compiled (the twin was
+ * ready before anything was captured), so if the twin can't be compiled for this subpass the game's
+ * pipeline can't be either (and the game's getCompiledPipeline would throw for its own draws there);
+ * the game's own pipeline can't draw Polarium's instanced data, and the game's vertices for these
+ * models were never built: the submits were taken when the frame was prepared, and nothing can be
+ * uploaded now (FrontendCommandEncoder refuses buffer writes while a pass is open). Drawing them
+ * later in a pass of Polarium's own would put them over what the game drew after them, outside a
+ * mod's stencil, or outside the transparency stage they belong to: wrong pixels rather than missing
+ * ones, so they are skipped (and logged once) instead.
  *
  * No Minecraft types, so the rules can be tested without the game. Render thread only.
  */
@@ -122,6 +139,185 @@ public final class PassGuard {
 		return own != null ? own : variants.get(active, compiler);
 	}
 
+	/**
+	 * Which of the game's pipeline caches is active: a resource reload replaces it (and frees every
+	 * pipeline in the old one), so whatever was learned about compiling twins with the old one (a
+	 * subpass a twin couldn't be compiled for, a twin given back to the game) is forgotten, like
+	 * AsyncCompile, which compiles again after a reload rather than trusting the old cache's verdict
+	 * (AsyncCompile.Compiler#isCurrent compares the cache the same way: by identity).
+	 */
+	public static final class CacheEpoch {
+		private @Nullable Object cache;
+		private volatile int epoch;
+
+		/** Notes the active cache (render thread); true if it changed (a reload): a new epoch begins. */
+		public boolean update(@Nullable Object active) {
+			if (active == null || active == cache) {
+				return false;
+			}
+			boolean first = cache == null;
+			cache = active;
+			if (!first) {
+				epoch++;
+			}
+			return !first;
+		}
+
+		/** The current epoch (any thread). */
+		public int get() {
+			return epoch;
+		}
+	}
+
+	/**
+	 * A twin's draw-time state, without Minecraft types (InstancedPipelines.Twin keeps one): the
+	 * subpass its own compile is for, that compile, its transparency stages' twins (in OitStage order),
+	 * its compiles for other subpasses ({@link Variants}), and whether it was given back to the game.
+	 * The rules that pick what a batch is drawn with are {@link #compiledFor}, {@link #stageTwin} and
+	 * {@link #unfit}.
+	 */
+	public static final class TwinState<S, C> {
+		private static final int NOT_BROKEN = Integer.MIN_VALUE;
+
+		/** Its own (async) compile, moved along (render thread): null while it compiles or if it can't. */
+		public interface Own<C> {
+			@Nullable C advance();
+		}
+
+		final S subpass;
+		final Own<C> own;
+		final Compiler<S, C> compiler;
+		final Variants<S, C> variants = new Variants<>();
+		/** Its transparency stages' twins, by OitStage ordinal (empty: none). */
+		volatile List<TwinState<S, C>> stages = List.of();
+		/** The {@link CacheEpoch} it was given back to the game in ({@link #NOT_BROKEN}: never). */
+		private volatile int brokenIn = NOT_BROKEN;
+		/** The epoch its {@link #variants} were filled in (render thread). */
+		private int variantsEpoch;
+
+		public TwinState(S subpass, Own<C> own, Compiler<S, C> compiler) {
+			this.subpass = subpass;
+			this.own = own;
+			this.compiler = compiler;
+		}
+
+		public void stages(List<TwinState<S, C>> stages) {
+			this.stages = List.copyOf(stages);
+		}
+
+		public List<TwinState<S, C>> stages() {
+			return stages;
+		}
+
+		/** Whether it was given back to the game in this cache epoch (any thread); a reload makes it usable again. */
+		public boolean broken(int epoch) {
+			return brokenIn == epoch;
+		}
+
+		/**
+		 * Whether batches of it must not be captured now (any thread): it, or one of its stage twins,
+		 * was given back to the game in this cache epoch (InstancedPipelines.Twin#ready says no).
+		 */
+		public boolean givenBack(int epoch) {
+			if (broken(epoch)) {
+				return true;
+			}
+			for (TwinState<S, C> stage : stages) {
+				if (stage.broken(epoch)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public Variants<S, C> variants() {
+			return variants;
+		}
+
+		/** Forgets the old cache's compiles and failures once a reload made a new epoch (render thread). */
+		void refresh(int epoch) {
+			if (variantsEpoch != epoch) {
+				variants.clear();
+				variantsEpoch = epoch;
+			}
+		}
+	}
+
+	/**
+	 * The twin a batch of {@code base} draws with: {@code base} itself outside a transparency stage
+	 * ({@code stage} &lt; 0), else its twin for that stage. Never {@code base} in a stage: base's pipeline
+	 * is not the stage's (wrong blending / outputs in DEPTH_BOUNDS, TRANSMITTANCE, ACCUMULATE); null if
+	 * it has no twin for the stage.
+	 */
+	public static <S, C> @Nullable TwinState<S, C> stageTwin(@Nullable TwinState<S, C> base, int stage) {
+		if (base == null || stage < 0) {
+			return base;
+		}
+		List<TwinState<S, C>> stages = base.stages;
+		return stage < stages.size() ? stages.get(stage) : null;
+	}
+
+	/**
+	 * The pipeline a batch of {@code base} draws with in transparency stage {@code stage} (&lt; 0: none)
+	 * in the pass's {@code active} subpass, as the game draws its own (PreparedRenderType.draw:
+	 * getCompiledPipeline(pipeline, pass.activeSubpass()), compiling on first use): the stage twin's own
+	 * compile in the subpass it was made for, else that twin compiled for {@code active} now (and kept).
+	 * Null if there is no stage twin or it can't be compiled for {@code active}. Render thread.
+	 */
+	public static <S, C> @Nullable C compiledFor(@Nullable TwinState<S, C> base, int stage, S active, int epoch) {
+		TwinState<S, C> entry = stageTwin(base, stage);
+		if (entry == null) {
+			return null;
+		}
+		entry.refresh(epoch);
+		C own = sameSubpass(entry.subpass, active) ? entry.own.advance() : null;
+		return pick(own, active, entry.variants, entry.compiler);
+	}
+
+	/**
+	 * A batch of {@code base} (in {@code stage}) couldn't be drawn: the twin (and its stage twin) is
+	 * given back to the game for the rest of this cache epoch, so the game draws its models from the
+	 * next capture on. True the first time {@code base} is given back in this epoch (to say so once).
+	 */
+	public static <S, C> boolean unfit(@Nullable TwinState<S, C> base, int stage, int epoch) {
+		boolean first = base != null && base.brokenIn != epoch;
+		TwinState<S, C> entry = stageTwin(base, stage);
+		if (entry != null) {
+			entry.brokenIn = epoch;
+		}
+		if (base != null) {
+			base.brokenIn = epoch;
+		}
+		return first;
+	}
+
+	/**
+	 * Notes subpasses once each (a small bounded set, by equality like RenderPearl): true the first
+	 * time {@code subpass} is seen, false after; once full, nothing more is noted (a log line per new
+	 * layout, never one per frame). Render thread.
+	 */
+	public static final class Seen {
+		private final Object[] seen;
+		private int size;
+
+		public Seen(int capacity) {
+			seen = new Object[capacity];
+		}
+
+		public boolean firstTime(@Nullable Object subpass) {
+			if (subpass == null || size == seen.length) {
+				return false;
+			}
+			for (int i = 0; i < size; i++) {
+				if (seen[i] == subpass || seen[i].equals(subpass)) {
+					return false;
+				}
+			}
+			seen[size++] = subpass;
+			return true;
+		}
+	}
+
 	private static final java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String>> DEBUG_LABELS =
 			new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -155,7 +351,8 @@ public final class PassGuard {
 	 * like TaCZ's hand stencil, or one of the game's the twin wasn't made for, like COLOR_DEPTH for a
 	 * see-through tag in the hand / GUI pass) and then reused: looking one up allocates nothing. A
 	 * pipeline freed by a resource reload is compiled again. A subpass it couldn't be compiled for is
-	 * remembered, so it isn't tried again every frame. Render thread only.
+	 * remembered, so it isn't tried again every frame, until a resource reload (see
+	 * {@link TwinState#refresh}). Render thread only.
 	 */
 	public static final class Variants<S, C> {
 		private static final Object FAILED = new Object();

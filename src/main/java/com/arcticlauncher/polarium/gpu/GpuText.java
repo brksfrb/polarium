@@ -849,6 +849,7 @@ public final class GpuText implements GpuFeature {
 		try {
 			//#if MC >= 26.4
 			drawer.active = pass.activeSubpass();
+			InstancedPipelines.checkCache();
 			InstancedPipelines.noteSubpass(drawer.active);
 			//#endif
 			PassGuard.drawGroup(batches, drawer);

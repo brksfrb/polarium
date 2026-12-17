@@ -535,6 +535,7 @@ public final class GpuBatches implements GpuFeature {
 			this.indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 			//#if MC >= 26.4
 			this.active = pass.activeSubpass();
+			InstancedPipelines.checkCache();
 			InstancedPipelines.noteSubpass(active);
 			//#endif
 		}
