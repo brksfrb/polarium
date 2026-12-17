@@ -25,11 +25,16 @@ import org.spongepowered.asm.mixin.transformer.ClassInfo;
  * several threads at once (crash 1061: a mod's plain map, written from the
  * helpers, sent a look-up into an endless loop).
  *
- * The code in question ({@link #onPath}): the level's and the dispatcher's
- * entity extraction and visibility test, entity renderers, their layers and
- * states, item models, models, entities, items and their components, player
- * skins and infos, and the block, light and level reads under shadows and
- * light. Whole packages, so a class the game starts calling later is in.
+ * The code in question ({@link #onPath}): all of the game's own code
+ * ({@code net.minecraft.}) and Mojang's libraries it's built on
+ * ({@code com.mojang.}: math, the GPU layer, profiles and skins), except a
+ * short list of packages ({@link #OFF_PATH_PACKAGES}) that making a state
+ * doesn't run. Making a state reaches far: shadows read chunks, name tags
+ * read teams, the HUD and the font, the server-side hitbox debug view looks
+ * the entity up on the singleplayer server, the dragon's beam asks the end
+ * podium feature where it is. So the gate counts the whole game as on the
+ * way and only lets out what has been checked not to be; a package the game
+ * adds later is in.
  *
  * Let through: Polarium's own mixins; hooks that only change how entities
  * are drawn ({@code submit…}/{@code render…} methods of the renderers and
@@ -46,31 +51,48 @@ final class ExtractHooks {
 	/** Mods whose word is taken: made alongside Polarium and reviewed with it. */
 	static final Set<String> MAY_VOUCH = Set.of("arctic");
 
-	private static final List<String> PATH_PACKAGES = List.of(
-			// The dispatcher, renderers, layers, states; LevelExtractor (26.2+); item models; Frustum; models.
-			"net.minecraft.client.renderer.entity.",
-			"net.minecraft.client.renderer.extract.",
-			"net.minecraft.client.renderer.item.",
-			"net.minecraft.client.renderer.special.",
-			"net.minecraft.client.renderer.culling.",
-			"net.minecraft.client.model.",
-			// Entities (players' skins, capes and elytra too), items and the components on them.
-			"net.minecraft.client.player.",
-			"net.minecraft.world.entity.",
-			"net.minecraft.world.item.",
-			"net.minecraft.core.component.",
-			// Blocks under a shadow, light at an entity.
-			"net.minecraft.world.level.block.",
-			"net.minecraft.world.level.lighting.");
-	/** Not on the way: block entities (their text, inventories, rendering) are never read while an entity's state is made. */
-	private static final List<String> OFF_PATH_PACKAGES = List.of("net.minecraft.world.level.block.entity.");
-	private static final Set<String> PATH_CLASSES = Set.of(
-			"net.minecraft.client.renderer.LevelRenderer",
-			"net.minecraft.client.multiplayer.ClientLevel",
-			"net.minecraft.world.level.Level",
-			"net.minecraft.client.multiplayer.PlayerInfo",
-			"net.minecraft.client.resources.SkinManager",
-			"net.minecraft.client.resources.DefaultPlayerSkin");
+	/** Code counted as on the way, apart from {@link #OFF_PATH_PACKAGES}. */
+	private static final List<String> PATH_ROOTS = List.of("net.minecraft.", "com.mojang.");
+	/**
+	 * Packages making a state never runs. Each was checked against the
+	 * 26.1.2, 26.2, 26.3 and 26.4 game jars: none of their classes is referred
+	 * to by the renderers, the level's extraction, item, model and culling
+	 * code, entities, items, components, {@code ClientLevel}, {@code Level}
+	 * or {@code LevelRenderer}, except where noted (and there only from
+	 * methods that aren't run while states are made). Kept short on purpose:
+	 * when in doubt a package stays on the way. Not here, because extraction
+	 * does reach them: {@code server.level} and {@code client.server} (the
+	 * server-side hitbox debug view), {@code world.level.levelgen} itself
+	 * (entities' random sources, height maps), {@code levelgen.feature} (the
+	 * dragon's beam), {@code levelgen.structure} ({@code BoundingBox}, in the
+	 * frustum test), block entities (banner patterns on shields, player
+	 * heads), {@code server.network}, {@code server.packs} and {@code data}.
+	 */
+	private static final List<String> OFF_PATH_PACKAGES = List.of(
+			// The dedicated server, its console, commands and remote access: never in the client's frame.
+			"net.minecraft.server.dedicated.",
+			"net.minecraft.server.commands.",
+			"net.minecraft.server.rcon.",
+			"net.minecraft.server.jsonrpc.",
+			"net.minecraft.server.gui.",
+			"net.minecraft.gametest.",
+			// World generation (only while the server makes chunks).
+			"net.minecraft.world.level.levelgen.placement.",
+			"net.minecraft.world.level.levelgen.carver.",
+			"net.minecraft.world.level.levelgen.synth.",
+			"net.minecraft.world.level.levelgen.flat.",
+			"net.minecraft.world.level.levelgen.presets.",
+			"net.minecraft.world.level.levelgen.blending.",
+			"net.minecraft.world.level.levelgen.heightproviders.",
+			"net.minecraft.world.level.levelgen.material.",
+			// Screens: ClientLevel's tick and disconnect and LocalPlayer's tick refer to them, extraction doesn't.
+			"net.minecraft.client.gui.screens.",
+			// Sound: played from ticks and level events (ClientLevel.play…, LocalPlayer), not from extraction.
+			"net.minecraft.client.sounds.",
+			"net.minecraft.client.resources.sounds.",
+			// Packets: entities and items refer to them only in packet handling (recreateFromPacket, the position codec),
+			// ticks and server-side methods (getAddEntityPacket, interactions), none of which run while states are made.
+			"net.minecraft.network.protocol.");
 	/** Classes whose {@code submit…}/{@code render…} methods only run while the frame is drawn, on the render thread. */
 	private static final List<String> DRAWN_ON_RENDER_THREAD = List.of(
 			"net.minecraft.client.renderer.entity.",
@@ -88,16 +110,12 @@ final class ExtractHooks {
 
 	/** Whether code of this class ({@code a.b.C}, or {@code a.b.C$D}) may run while a state is made. */
 	static boolean onPath(String className) {
-		String outer = className.indexOf('$') >= 0 ? className.substring(0, className.indexOf('$')) : className;
-		if (PATH_CLASSES.contains(outer)) {
-			return true;
-		}
 		for (String prefix : OFF_PATH_PACKAGES) {
 			if (className.startsWith(prefix)) {
 				return false;
 			}
 		}
-		for (String prefix : PATH_PACKAGES) {
+		for (String prefix : PATH_ROOTS) {
 			if (className.startsWith(prefix)) {
 				return true;
 			}
@@ -132,6 +150,31 @@ final class ExtractHooks {
 		for (Hook hook : hooks) {
 			String why = judge(hook, vouched);
 			if (why != null && !out.contains(why)) {
+				out.add(why);
+			}
+		}
+		return out;
+	}
+
+	/** Polarium's own mod id. */
+	static final String OWN_MOD = "polarium";
+	/** Entrypoint through which mods add work to states brought up on the helpers (see LightStates). */
+	static final String LIGHT_STATE = "polarium:light_state";
+
+	/**
+	 * Reasons from other mods' {@value #LIGHT_STATE} entrypoints: their code
+	 * runs on the helpers from Polarium's own hooks, which the mixin check
+	 * lets through, so each one counts like a mixin of its own unless the mod
+	 * may vouch for its hooks and did ({@code providers}: the mod ids).
+	 */
+	static List<String> lightStateBlockers(List<String> providers, Predicate<String> vouched) {
+		List<String> out = new ArrayList<>();
+		for (String mod : providers) {
+			if (mod.equals(OWN_MOD) || MAY_VOUCH.contains(mod) && vouched.test(mod)) {
+				continue;
+			}
+			String why = mod + " (" + LIGHT_STATE + " entrypoint)";
+			if (!out.contains(why)) {
 				out.add(why);
 			}
 		}

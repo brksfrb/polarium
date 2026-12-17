@@ -43,7 +43,11 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  * with any mod Polarium doesn't know hooking it, this is off (logged). Mods
  * with per-frame work of their own can register a {@code polarium:light_state}
  * entrypoint ({@code BiConsumer<Entity, EntityRenderState>}), called after
- * each bringing up. Off with -Dpolarium.lightStates=false.
+ * each bringing up. With parallel extraction that would run the mod's code
+ * on the helpers, so any such entrypoint from another mod keeps states on
+ * the render thread unless the mod may vouch for its hooks and did (see
+ * {@link ExtractHooks#lightStateBlockers}). Off with
+ * -Dpolarium.lightStates=false.
  */
 public final class LightStates {
 	private static final Logger LOG = LoggerFactory.getLogger("Polarium");

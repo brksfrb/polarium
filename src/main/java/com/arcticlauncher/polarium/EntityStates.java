@@ -19,8 +19,18 @@ import java.util.function.Predicate;
  * most likely stuck in another mod's code), until it comes out:
  * <ul>
  * <li>its entity, and every entity with a renderer of the same class, is
- * left out of the frame rather than made on the render thread, where it
- * could get stuck in the same lock or loop, or race with the helper;</li>
+ * left out of the frame rather than made on the render thread, so the
+ * render thread doesn't race with the helper on that renderer's own state
+ * or wait on a lock the helper holds. That is all it guards against: if
+ * the helper got stuck because a structure shared more widely (such as one
+ * map for every living renderer, as in crashes 952, 957 and 1061) was
+ * corrupted by writes from several threads, the render thread can loop in
+ * it just the same on the next entity of any class, with no time-out.
+ * Nothing done after the fact can prevent that; only keeping such code off
+ * the helpers in the first place does ({@link ExtractHooks}). Left-out
+ * entities aren't shown in any way but the one warning in the log: with a
+ * player's renderer, that is every player for as long as the helper
+ * stays stuck, the rest of the session if it never comes out;</li>
  * <li>the helpers aren't used any more ({@link ExtractGate} is off), and the
  * caller keeps going through here rather than the game's own code, so that
  * those entities stay left out in the frames after too.</li>
@@ -170,10 +180,15 @@ final class EntityStates<E, S> {
 				on.add(hooks.describe(entity, renderer));
 			}
 		}
+		List<String> hidden = new ArrayList<>();
 		if (!Workers.finished(work)) {
 			stuck.add(new Stuck(work, those, classes));
+			for (Class<?> c : classes) {
+				hidden.add(c.getSimpleName().isEmpty() ? c.getName() : c.getSimpleName());
+			}
+			java.util.Collections.sort(hidden);
 		}
-		gate.stuck(work, what, on);
+		gate.stuck(work, what, on, hidden);
 	}
 
 	/**

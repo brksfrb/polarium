@@ -30,9 +30,13 @@ import org.slf4j.LoggerFactory;
  * The render thread never waits for the helpers forever: if one of them is
  * still on an entity after {@link #TIMEOUT_NANOS}, what no helper started is
  * done on the render thread, except for entities with the stuck one's
- * renderer, which are left out until that helper comes out (see
+ * renderer, which are left out (hidden) until that helper comes out (see
  * {@link EntityStates}); one warning with the helper's stack is logged, and
- * parallel extraction stays off.
+ * parallel extraction stays off. That ends the wait, not every way to hang:
+ * if what got the helper stuck was another mod's shared structure broken by
+ * writes from several threads, the render thread can still get stuck in it
+ * on its own. Keeping such code off the helpers ({@link ExtractHooks}) is
+ * what prevents that.
  *
  * If a parallel frame ever fails, it's redone the game's way and parallel
  * extraction stays off. Turn it off with -Dpolarium.parallelExtract=false.
@@ -140,10 +144,22 @@ public final class ParallelExtract {
 	 * Whether states may be made on the helpers at all, decided once: not if
 	 * turned off, not with a mod known to keep shared state while states are
 	 * made ({@link SharedStateMods}), not with any other mod's mixin on the
-	 * way ({@link ExtractHooks}), and not with another mod's items or blocks
-	 * (their code runs for held items, armor and the blocks under a shadow).
+	 * way or {@value ExtractHooks#LIGHT_STATE} entrypoint ({@link ExtractHooks}),
+	 * and not with another mod's items or blocks (their code runs for held
+	 * items, armor and the blocks under a shadow). Anything unexpected while
+	 * finding out means no.
 	 */
 	private static boolean allowed() {
+		try {
+			return decideAllowed();
+		} catch (Throwable e) {
+			LOG.warn("Polarium: entity render states made on the render thread (whether other mods' code is safe on several threads"
+					+ " couldn't be checked)", e);
+			return false;
+		}
+	}
+
+	private static boolean decideAllowed() {
 		if ("false".equals(System.getProperty("polarium.parallelExtract"))) {
 			return false;
 		}
@@ -153,6 +169,10 @@ public final class ParallelExtract {
 		}
 		List<ExtractHooks.Hook> hooks = ExtractHooks.applied();
 		List<String> why = new ArrayList<>(ExtractHooks.blockers(hooks, ParallelExtract::vouched));
+		List<String> providers = new ArrayList<>();
+		FabricLoader.getInstance().getEntrypointContainers(ExtractHooks.LIGHT_STATE, Object.class)
+				.forEach(c -> providers.add(c.getProvider().getMetadata().getId()));
+		why.addAll(ExtractHooks.lightStateBlockers(providers, ParallelExtract::vouched));
 		why.addAll(moddedContent());
 		if (!why.isEmpty()) {
 			LOG.info("Polarium: entity render states made on the render thread: other mods' code runs while they're made, which may not be safe on"

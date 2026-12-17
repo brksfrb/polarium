@@ -59,7 +59,7 @@ class ExtractHooksTest {
 	}
 
 	@Test
-	void thePathCoversExtractionAndWhatItReads() {
+	void thePathIsTheWholeGameButCheckedPackages() {
 		for (String c : List.of(LIVING, "net.minecraft.client.renderer.entity.EntityRenderDispatcher",
 				"net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer", "net.minecraft.client.renderer.entity.state.AvatarRenderState",
 				"net.minecraft.client.renderer.extract.LevelExtractor", "net.minecraft.client.renderer.LevelRenderer",
@@ -67,14 +67,41 @@ class ExtractHooksTest {
 				"net.minecraft.client.renderer.culling.Frustum", "net.minecraft.world.entity.Entity", "net.minecraft.world.entity.LivingEntity",
 				"net.minecraft.client.player.AbstractClientPlayer", "net.minecraft.world.item.ItemStack",
 				"net.minecraft.client.multiplayer.PlayerInfo", "net.minecraft.client.resources.SkinManager",
-				"net.minecraft.world.level.Level", "net.minecraft.client.multiplayer.ClientLevel")) {
+				"net.minecraft.world.level.Level", "net.minecraft.client.multiplayer.ClientLevel",
+				// What the round 2 review found extraction calls outside the old list.
+				"net.minecraft.world.level.chunk.ChunkAccess", "net.minecraft.world.level.BlockGetter", "net.minecraft.world.phys.AABB",
+				"net.minecraft.world.scores.Team", "net.minecraft.client.Minecraft", "net.minecraft.client.gui.Hud", "net.minecraft.client.gui.Font",
+				"net.minecraft.client.Camera", "net.minecraft.client.Options", "net.minecraft.client.renderer.Lightmap",
+				"net.minecraft.client.renderer.PlayerSkinRenderCache", "net.minecraft.client.resources.model.EquipmentAssetManager",
+				"net.minecraft.network.chat.Component", "net.minecraft.network.syncher.SynchedEntityData",
+				// Reached from extraction although in "server" or "worldgen" packages.
+				"net.minecraft.server.level.ServerLevel", "net.minecraft.client.server.IntegratedServer",
+				"net.minecraft.world.level.levelgen.LegacyRandomSource", "net.minecraft.world.level.levelgen.Heightmap$Types",
+				"net.minecraft.world.level.levelgen.feature.EndPodiumFeature", "net.minecraft.world.level.levelgen.structure.BoundingBox",
+				"net.minecraft.world.level.block.entity.BannerPatternLayers", "net.minecraft.world.level.block.entity.SignText",
+				// A package the game adds later is in; so are Mojang's libraries.
+				"net.minecraft.client.newthing.Whatever", "com.mojang.blaze3d.vertex.PoseStack", "com.mojang.authlib.GameProfile")) {
 			assertTrue(ExtractHooks.onPath(c), c);
 		}
-		for (String c : List.of("net.minecraft.client.gui.Gui", "net.minecraft.client.Minecraft", "net.minecraft.client.renderer.GameRenderer",
-				"net.minecraft.client.renderer.LevelRendererX", "net.minecraft.client.multiplayer.ClientPacketListener",
-				"net.minecraft.world.level.block.entity.SignText")) {
+		for (String c : List.of("net.minecraft.server.commands.TeleportCommand", "net.minecraft.server.dedicated.DedicatedServer",
+				"net.minecraft.gametest.framework.GameTestServer", "net.minecraft.world.level.levelgen.placement.PlacedFeature",
+				"net.minecraft.client.gui.screens.inventory.InventoryScreen", "net.minecraft.client.sounds.SoundManager",
+				"net.minecraft.client.resources.sounds.SimpleSoundInstance", "net.minecraft.network.protocol.game.ClientboundAddEntityPacket",
+				"com.example.mod.Thing", "net.fabricmc.fabric.impl.Thing")) {
 			assertFalse(ExtractHooks.onPath(c), c);
 		}
+	}
+
+	@Test
+	void otherModsLightStateEntrypointsKeepStatesOnTheRenderThread() {
+		assertEquals(List.of(), ExtractHooks.lightStateBlockers(List.of(), NOBODY_VOUCHES));
+		assertEquals(List.of(), ExtractHooks.lightStateBlockers(List.of("polarium"), NOBODY_VOUCHES), "Polarium's own");
+		assertEquals(List.of("example (polarium:light_state entrypoint)"),
+				ExtractHooks.lightStateBlockers(List.of("example", "example", "polarium"), NOBODY_VOUCHES));
+		// Arctic only when it vouched; another mod saying so is not enough.
+		assertEquals(List.of("arctic (polarium:light_state entrypoint)"), ExtractHooks.lightStateBlockers(List.of("arctic"), NOBODY_VOUCHES));
+		assertEquals(List.of(), ExtractHooks.lightStateBlockers(List.of("arctic"), mod -> true));
+		assertEquals(List.of("example (polarium:light_state entrypoint)"), ExtractHooks.lightStateBlockers(List.of("example"), mod -> true));
 	}
 
 	@Test
@@ -154,7 +181,9 @@ class ExtractHooksTest {
 		// Polarium's own, and anything off the way.
 		assertNull(judge("polarium", LIVING, mixin("com.arcticlauncher.polarium.mixin.LivingEntityRendererCrowdMixin",
 				method("polarium$light", WRAP, "method", List.of("extractRenderState")))));
-		assertNull(judge("example", "net.minecraft.client.gui.Gui", mixin("com.example.mixin.G", method("h", INJECT, "method", List.of("extractRenderState")))));
+		assertNull(judge("example", "net.minecraft.client.gui.screens.ChatScreen", mixin("com.example.mixin.G", method("h", INJECT, "method", List.of("extractRenderState")))));
+		// The HUD is on the way now (name tags read it).
+		assertNotNull(judge("example", "net.minecraft.client.gui.Gui", mixin("com.example.mixin.G", method("h", INJECT, "method", List.of("extractRenderState")))));
 	}
 
 	@Test

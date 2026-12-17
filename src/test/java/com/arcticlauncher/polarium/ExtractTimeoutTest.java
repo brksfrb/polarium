@@ -114,13 +114,14 @@ class ExtractTimeoutTest {
 		assertTrue(abandoned >= 0, "the stuck item is left to its helper");
 		assertTrue(mine > 0, "the stuck helper's other items were done by the caller");
 
-		String warning = gate.stuck(work, "making entity render states", List.of("entity Stuck, renderer StuckRenderer"));
+		String warning = gate.stuck(work, "making entity render states", List.of("entity Stuck, renderer StuckRenderer"), List.of("StuckRenderer"));
 		assertNotNull(warning);
 		assertTrue(warning.contains("Polarium Worker"), warning);
 		assertTrue(warning.contains("CountDownLatch.await"), "the stuck helper's stack: " + warning);
 		assertTrue(warning.contains("StuckRenderer"), warning);
+		assertTrue(warning.contains("every entity drawn by StuckRenderer is hidden"), warning);
 		assertFalse(gate.enabled(), "parallel extraction off for good");
-		assertNull(gate.stuck(work, "again", List.of()), "one warning only");
+		assertNull(gate.stuck(work, "again", List.of(), List.of()), "one warning only");
 
 		// The helper comes back: its item counts once, but its result is dropped.
 		release.countDown();
