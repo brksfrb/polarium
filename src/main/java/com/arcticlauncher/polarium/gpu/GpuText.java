@@ -7,6 +7,7 @@ import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.BindGroupLayout;
+import com.mojang.blaze3d.pipeline.CompiledRenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.shaders.UniformType;
@@ -154,24 +155,67 @@ public final class GpuText implements GpuFeature {
 			return false;
 		}
 		try {
-			boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
-			for (GlyphRuns.Run run : runs) {
-				if (shaderFor(run.renderType(mode), seeThrough) == null || !place(run)) {
-					return false;
-				}
+			if (!placeable(runs, mode)) {
+				return false;
 			}
-			int tag = tags.texels() / TEXELS_PER_TAG;
-			tags.put(pose.m00(), pose.m10(), pose.m20(), pose.m30());
-			tags.put(pose.m01(), pose.m11(), pose.m21(), pose.m31());
-			tags.put(pose.m02(), pose.m12(), pose.m22(), pose.m32());
-			tags.put(lightCoords & 0xFFFF, (lightCoords >>> 16) & 0xFFFF, 0, 0);
-			for (GlyphRuns.Run run : runs) {
-				add(batchFor(group, run.renderType(mode), seeThrough), run, tag);
-			}
+			commit(group, runs, mode, putTag(pose, lightCoords));
 			return true;
 		} catch (RuntimeException | LinkageError e) {
 			GpuBatches.disable("couldn't take a name tag onto the GPU", e);
 			return false;
+		}
+	}
+
+	/**
+	 * Glowing text: its outline and its main text, both onto the GPU or neither (false: the game
+	 * draws the submit, outline and all). Taking the outline alone drew it twice.
+	 */
+	public boolean captureBoth(Font.PreparedText first, Font.DisplayMode firstMode, Font.PreparedText second, Font.DisplayMode secondMode,
+			Matrix4fc pose, int lightCoords) {
+		List<Batch> group = current;
+		if (!ENABLED || group == null || GpuBatches.disabled() || poolFull) {
+			return false;
+		}
+		try {
+			GlyphRuns.Run[] a = GlyphRuns.runs(first, firstMode);
+			GlyphRuns.Run[] b = GlyphRuns.runs(second, secondMode);
+			if (!placeable(a, firstMode) || !placeable(b, secondMode)) {
+				return false;
+			}
+			int tag = putTag(pose, lightCoords);
+			commit(group, a, firstMode, tag);
+			commit(group, b, secondMode, tag);
+			return true;
+		} catch (RuntimeException | LinkageError e) {
+			GpuBatches.disable("couldn't take a name tag onto the GPU", e);
+			return false;
+		}
+	}
+
+	/** Whether every run's twin is ready, placing its glyphs in the pool (writes no tag yet). */
+	private static boolean placeable(GlyphRuns.Run[] runs, Font.DisplayMode mode) {
+		boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
+		for (GlyphRuns.Run run : runs) {
+			if (shaderFor(run.renderType(mode), seeThrough) == null || !place(run)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private int putTag(Matrix4fc pose, int lightCoords) {
+		int tag = tags.texels() / TEXELS_PER_TAG;
+		tags.put(pose.m00(), pose.m10(), pose.m20(), pose.m30());
+		tags.put(pose.m01(), pose.m11(), pose.m21(), pose.m31());
+		tags.put(pose.m02(), pose.m12(), pose.m22(), pose.m32());
+		tags.put(lightCoords & 0xFFFF, (lightCoords >>> 16) & 0xFFFF, 0, 0);
+		return tag;
+	}
+
+	private void commit(List<Batch> group, GlyphRuns.Run[] runs, Font.DisplayMode mode, int tag) {
+		boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
+		for (GlyphRuns.Run run : runs) {
+			add(batchFor(group, run.renderType(mode), seeThrough), run, tag);
 		}
 	}
 
@@ -555,6 +599,7 @@ public final class GpuText implements GpuFeature {
 	/** 26.3: into the game's open pass (the group's transparency stage, if any, is the game's to apply). */
 	@Override
 	public void executeGroup(int groupIndex, RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage) {
+		// Any pass, the game's or a mod's own layout: the tags draw with twins compiled for its subpass (see PassGuard).
 		this.pass = pass;
 		this.stage = stage;
 		try {
@@ -698,37 +743,66 @@ public final class GpuText implements GpuFeature {
 		return device.createBuffer(() -> label, usage, Math.max(size + size / 2, 64 * 1024));
 	}
 
-	private void draw(List<Batch> batches) {
-		int slot = activeSlot;
-		if (slot < 0) {
-			return;
+	//#if MC >= 26.3
+	private final Drawer drawer = new Drawer();
+
+	/** One group's tag batches into the game's pass (see {@link PassGuard#drawGroup}); reused. */
+	private final class Drawer implements PassGuard.Target<Batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline> {
+		@Nullable RenderPass pass;
+		net.minecraft.client.renderer.oit.@Nullable OitStage stage;
+		@Nullable GpuBuffer items;
+		@Nullable GpuBuffer tagData;
+		RenderSystem.@Nullable AutoStorageIndexBuffer indices;
+		//#if MC >= 26.4
+		com.mojang.renderpearl.api.pipeline.RenderPassLayout.@Nullable Subpass active;
+		//#endif
+
+		@Override
+		public boolean empty(Batch batch) {
+			return batch.count == 0;
 		}
-		GpuBuffer items = itemBuffers[slot];
-		GpuBuffer tagData = tagBuffers[slot];
-		if (items == null || tagData == null || pool == null || slots == null || slotsSlice == null) {
-			return;
+
+		@Override
+		public @Nullable CompiledRenderPipeline compiled(Batch batch) {
+			//#if MC >= 26.4
+			// Its own (async) compile in the subpass it was made for (COLOR_ONLY for see-through tags);
+			// in any other (COLOR_DEPTH in the hand / GUI pass, a mod's own layout) compiled for it on
+			// first use, like the game's own pipeline there.
+			return InstancedPipelines.compiledFor(batch.pipeline, stage, active);
+			//#else
+			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
+			PreparedRenderType type = batch.prepared;
+			RenderPipeline stagePipe = stage != null && type.oitPipelineSet() != null
+					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(stage), twinShader(batch.type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT)
+					: batch.pipeline;
+			return InstancedPipelines.compiled(stagePipe);
+			//#endif
 		}
-		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-		//#if MC >= 26.3
-		RenderPass pass = java.util.Objects.requireNonNull(this.pass, "no render pass");
-		for (Batch batch : batches) {
-			if (batch.count == 0) {
-				continue;
-			}
+
+		@Override
+		public boolean fits(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
+			//#if MC >= 26.4
+			return InstancedPipelines.fits(compiled, active);
+			//#else
+			return true;
+			//#endif
+		}
+
+		@Override
+		public void unfit(Batch batch) {
+			//#if MC >= 26.4
+			InstancedPipelines.unfit(batch.pipeline, stage, active);
+			//#endif
+		}
+
+		@Override
+		public void open(Batch batch) {
+		}
+
+		@Override
+		public void draw(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
 			PreparedRenderType type = batch.prepared;
 			int indexCount = (batch.maxVertices + 3) / 4 * 6;
-			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
-			//#if MC >= 26.4
-			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(batch.pipeline, this.stage);
-			//#else
-			RenderPipeline stagePipe = this.stage != null && type.oitPipelineSet() != null
-					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(this.stage), twinShader(batch.type), LAYOUT, SLOT_FORMAT, ITEM_FORMAT)
-					: batch.pipeline;
-			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(stagePipe);
-			//#endif
-			if (compiled == null) {
-				continue;
-			}
 			pass.setPipeline(compiled);
 			//#if MC < 26.4
 			if (type.scissorState().enabled()) {
@@ -746,6 +820,48 @@ public final class GpuText implements GpuFeature {
 			}
 			pass.setIndexBuffer(indices.getBuffer(indexCount), indices.type());
 			pass.drawIndexed(indexCount, batch.count, 0, 0, 0);
+		}
+
+		@Override
+		public void close() {
+		}
+	}
+	//#endif
+
+	private void draw(List<Batch> batches) {
+		int slot = activeSlot;
+		if (slot < 0) {
+			return;
+		}
+		GpuBuffer items = itemBuffers[slot];
+		GpuBuffer tagData = tagBuffers[slot];
+		if (items == null || tagData == null || pool == null || slots == null || slotsSlice == null) {
+			return;
+		}
+		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+		//#if MC >= 26.3
+		RenderPass pass = java.util.Objects.requireNonNull(this.pass, "no render pass");
+		drawer.pass = pass;
+		drawer.stage = stage;
+		drawer.items = items;
+		drawer.tagData = tagData;
+		drawer.indices = indices;
+		try {
+			//#if MC >= 26.4
+			drawer.active = pass.activeSubpass();
+			InstancedPipelines.checkCache();
+			InstancedPipelines.noteSubpass(drawer.active);
+			//#endif
+			PassGuard.drawGroup(batches, drawer);
+		} finally {
+			//#if MC >= 26.4
+			drawer.active = null;
+			//#endif
+			drawer.pass = null;
+			drawer.stage = null;
+			drawer.items = null;
+			drawer.tagData = null;
+			drawer.indices = null;
 		}
 		//#else
 		RenderPass pass = null;

@@ -72,6 +72,13 @@ final class InstancedPipelines {
 		final AsyncCompile<CompiledRenderPipeline> compile;
 		/** Other twins it can't draw without (26.3: its transparency stages' twins). */
 		volatile List<Twin> alsoNeeds = List.of();
+		//#if MC >= 26.4
+		/**
+		 * Its subpass, own compile, stage twins, compiles for other subpasses and whether it was given
+		 * back to the game (see {@link #unfit}): the draw rules in PassGuard work on it.
+		 */
+		final PassGuard.TwinState<Subpass, CompiledRenderPipeline> state;
+		//#endif
 
 		//#if MC >= 26.4
 		Twin(RenderPipeline original, RenderPipeline pipeline, Subpass subpass) {
@@ -79,6 +86,21 @@ final class InstancedPipelines {
 		Twin(RenderPipeline original, RenderPipeline pipeline) {
 		//#endif
 			this.pipeline = pipeline;
+			//#if MC >= 26.4
+			// Compiles it for another subpass exactly like the game compiles its own pipelines on first use in a pass.
+			PassGuard.Compiler<Subpass, CompiledRenderPipeline> variantCompiler = new PassGuard.Compiler<>() {
+				@Override
+				public @Nullable CompiledRenderPipeline compile(Subpass other) {
+					// PreparedRenderType.draw's own call: the game's cache, compiling now if it hasn't yet.
+					return RenderSystem.getCompiledPipelineNullable(pipeline, other);
+				}
+
+				@Override
+				public boolean isClosed(CompiledRenderPipeline compiled) {
+					return compiled.isClosed();
+				}
+			};
+			//#endif
 			this.compile = new AsyncCompile<>(new AsyncCompile.Compiler<>() {
 				//#if MC >= 26.3
 				private PipelineCache cache;
@@ -130,14 +152,41 @@ final class InstancedPipelines {
 				}
 			}, e -> LOG.warn("Polarium: the GPU couldn't compile its version of {}; the game draws it its own way from now on",
 					original.getLocation(), e));
+			//#if MC >= 26.4
+			this.state = new PassGuard.TwinState<>(subpass, compile::advance, variantCompiler);
+			//#endif
+		}
+
+		/** Given back to the game (see {@link #unfit}) since the last resource reload. */
+		boolean broken() {
+			//#if MC >= 26.4
+			return state.givenBack(EPOCH.get());
+			//#else
+			return false;
+			//#endif
+		}
+
+		/** Its transparency stages' twins (in OitStage order), also for the draw rules. */
+		void alsoNeeds(List<Twin> stages) {
+			//#if MC >= 26.4
+			List<PassGuard.TwinState<Subpass, CompiledRenderPipeline>> states = new ArrayList<>(stages.size());
+			for (Twin stage : stages) {
+				states.add(stage.state);
+			}
+			state.stages(states);
+			//#endif
+			alsoNeeds = List.copyOf(stages);
 		}
 
 		/** Compiled and ready, with everything it also needs; on the render thread, moves the compiles along first. */
 		boolean ready() {
+			if (broken()) {
+				return false;
+			}
 			boolean renderThread = RenderSystem.isOnRenderThread();
 			boolean ready = (renderThread ? compile.advance() : compile.ready()) != null;
 			for (Twin other : alsoNeeds) {
-				ready &= (renderThread ? other.compile.advance() : other.compile.ready()) != null;
+				ready &= !other.broken() && (renderThread ? other.compile.advance() : other.compile.ready()) != null;
 			}
 			return ready;
 		}
@@ -225,6 +274,9 @@ final class InstancedPipelines {
 
 	/** Moves every twin's compile along (render thread, once a frame): starts new ones, takes finished ones. */
 	static void advanceAll() {
+		//#if MC >= 26.4
+		checkCache();
+		//#endif
 		for (Twin twin : BY_PIPELINE.values()) {
 			twin.compile.advance();
 		}
@@ -284,7 +336,7 @@ final class InstancedPipelines {
 				}
 				stages.add(entry(variant, vertexShader, stage.subpass(), layout, formats));
 			}
-			twin.alsoNeeds = List.copyOf(stages);
+			twin.alsoNeeds(stages);
 		}
 		return twin.ready();
 	}
@@ -301,7 +353,7 @@ final class InstancedPipelines {
 		for (net.minecraft.client.renderer.oit.OitStage stage : net.minecraft.client.renderer.oit.OitStage.values()) {
 			needs.add(entry(stages.getPipeline(stage), vertexShader, layout, formats));
 		}
-		twin.alsoNeeds = List.copyOf(needs);
+		twin.alsoNeeds(needs);
 	}
 	//#endif
 
@@ -330,7 +382,7 @@ final class InstancedPipelines {
 				}
 				stages.add(entry(variant, twinShader, stage.subpass(), INSTANCES, ModelMesh.FORMAT));
 			}
-			twin.alsoNeeds = List.copyOf(stages);
+			twin.alsoNeeds(stages);
 		}
 		return twin.ready();
 		//#else
@@ -352,18 +404,120 @@ final class InstancedPipelines {
 		for (net.minecraft.client.renderer.oit.OitStage stage : net.minecraft.client.renderer.oit.OitStage.values()) {
 			needs.add(entry(stages.getPipeline(stage), vertexShader, INSTANCES, ModelMesh.FORMAT));
 		}
-		twin.alsoNeeds = List.copyOf(needs);
+		twin.alsoNeeds(needs);
 	}
 	//#endif
 
 	//#if MC >= 26.4
-	/** Use exactly the stage twins checked before accepting the submit, in OitStage.values() order. */
-	static @Nullable CompiledRenderPipeline compiled(RenderPipeline twin, @Nullable OitStage stage) {
-		if (stage == null) {
-			return compiled(twin);
+	/** Which of the game's pipeline caches is active (a resource reload makes a new one): see {@link #checkCache}. */
+	private static final PassGuard.CacheEpoch EPOCH = new PassGuard.CacheEpoch();
+	/** How many times a twin was given back to the game ({@link #unfit}): crowd recipes recorded before are recorded again. */
+	private static volatile int breaks;
+
+	/**
+	 * Notes the game's active pipeline cache (render thread, before drawing): after a resource reload
+	 * the twins given back to the game and the subpasses they couldn't be compiled for are tried again,
+	 * as AsyncCompile does for their own compiles.
+	 */
+	static void checkCache() {
+		Object cache;
+		try {
+			cache = activeCache();
+		} catch (IllegalStateException e) {
+			return;
 		}
-		List<Twin> stages = BY_PIPELINE.get(twin).alsoNeeds;
-		return stages.isEmpty() ? null : stages.get(stage.ordinal()).compile.advance();
+		if (EPOCH.update(cache)) {
+			LOG.debug("Polarium: the game's pipeline cache changed (resource reload): instanced twins are tried again");
+		}
+	}
+
+	/** Changes whenever a twin is given back to the game (see CrowdRecipe#due). Any thread. */
+	static int breaks() {
+		return breaks;
+	}
+
+	private static PassGuard.@Nullable TwinState<Subpass, CompiledRenderPipeline> state(RenderPipeline twin) {
+		Twin entry = BY_PIPELINE.get(twin);
+		return entry != null ? entry.state : null;
+	}
+
+	private static int ordinal(@Nullable OitStage stage) {
+		return stage != null ? stage.ordinal() : -1;
+	}
+
+	/**
+	 * The twin {@code twin} (its {@code stage} twin in a transparency stage, never the base twin there)
+	 * compiled for the pass's {@code active} subpass, as the game does for its own pipeline
+	 * (PreparedRenderType.draw): see {@link PassGuard#compiledFor}. Null only if it has no twin for the
+	 * stage or can't be compiled for {@code active}. Render thread; no allocation once compiled.
+	 */
+	static @Nullable CompiledRenderPipeline compiledFor(RenderPipeline twin, @Nullable OitStage stage, Subpass active) {
+		return PassGuard.compiledFor(state(twin), ordinal(stage), active, EPOCH.get());
+	}
+
+	/** Whether {@code compiled} can be set in a pass whose active subpass is {@code active} (RenderPearl throws on any other). */
+	static boolean fits(CompiledRenderPipeline compiled, Subpass active) {
+		if (compiled instanceof com.mojang.renderpearl.frontend.FrontendRenderPipeline frontend) {
+			return PassGuard.sameSubpass(frontend.subpass(), active);
+		}
+		return true;
+	}
+
+	/**
+	 * A batch with {@code twin} couldn't be drawn in {@code active} (see PassGuard on why it can't be
+	 * drawn correctly any other way this frame). Its render type is left to the game from the next
+	 * capture on, so the models aren't lost again, until a resource reload; crowds are recorded again.
+	 */
+	static void unfit(RenderPipeline twin, @Nullable OitStage stage, Subpass active) {
+		if (PassGuard.unfit(state(twin), ordinal(stage), EPOCH.get())) {
+			breaks++;
+			LOG.warn("Polarium: {}{} couldn't be compiled for render pass {} (subpass {}); its models skipped this frame, "
+					+ "the game draws them from the next one on", twin.getLocation(), stage != null ? " (" + stage + ")" : "",
+					active.renderPassLayout().name(), active.name());
+		}
+	}
+
+	private static Object @Nullable [] knownSubpasses;
+
+	/**
+	 * Whether {@code active} is one of the game's own subpasses: every subpass of every layout in
+	 * RenderPassLayouts (COLOR_ONLY, DEPTH_ONLY, COLOR_DEPTH, WATER_MASK, OIT and its stage subpasses)
+	 * and every transparency stage's. Anything else is a layout a mod made (TaCZ's hand stencil);
+	 * Polarium draws there too (see {@link #compiledFor}), this only says it is noted once.
+	 */
+	static boolean knownSubpass(Subpass active) {
+		Object[] known = knownSubpasses;
+		if (known == null) {
+			List<Object> all = new ArrayList<>();
+			for (com.mojang.renderpearl.api.pipeline.RenderPassLayout layout : new com.mojang.renderpearl.api.pipeline.RenderPassLayout[] {
+					RenderPassLayouts.COLOR_ONLY, RenderPassLayouts.DEPTH_ONLY, RenderPassLayouts.COLOR_DEPTH,
+					RenderPassLayouts.WATER_MASK, RenderPassLayouts.OIT}) {
+				all.addAll(layout.subpasses());
+			}
+			all.add(RenderPassLayouts.OIT_DEPTH_BOUNDS_SUBPASS);
+			all.add(RenderPassLayouts.OIT_DEPTH_BOUNDS_CULL_SUBPASS);
+			all.add(RenderPassLayouts.OIT_TRANSMITTANCE_SUBPASS);
+			all.add(RenderPassLayouts.OIT_ACCUMULATE_SUBPASS);
+			all.add(RenderPassLayouts.OIT_COMPOSITE_SUBPASS);
+			for (OitStage stage : OitStage.values()) {
+				all.add(stage.subpass());
+			}
+			known = all.toArray();
+			knownSubpasses = known;
+		}
+		return PassGuard.isKnown(active, known);
+	}
+
+	/** Mods' layouts already noted (by equality; bounded: a few lines at most, never one per frame). */
+	private static final PassGuard.Seen FOREIGN = new PassGuard.Seen(16);
+
+	/** Notes once per new layout that Polarium draws into a pass a mod opened (for crash reports). Render thread. */
+	static void noteSubpass(Subpass active) {
+		if (knownSubpass(active) || !FOREIGN.firstTime(active)) {
+			return;
+		}
+		LOG.info("Polarium: drawing into render pass {} (subpass {}), compiling its models for it on first use",
+				active.renderPassLayout().name(), active.name());
 	}
 	//#endif
 

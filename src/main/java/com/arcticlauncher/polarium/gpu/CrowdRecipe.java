@@ -121,13 +121,28 @@ final class CrowdRecipe {
 		this.lastSeen = frame;
 	}
 
+	//#if MC >= 26.4
+	/** {@link InstancedPipelines#breaks} when it was recorded (see {@link #due}). */
+	private final int twinBreaks = InstancedPipelines.breaks();
+	//#endif
+
 	/** Whether this player still looks as recorded (and the recording isn't due for a refresh). */
 	boolean matches(AvatarRenderState state, LivingEntityRenderer<?, ?, ?> renderer, long frame) {
 		return renderer == this.renderer && !due(state, frame) && looksTheSame(state);
 	}
 
-	/** Due to be recorded again (see {@link #REFRESH_FRAMES}). */
+	/**
+	 * Due to be recorded again (see {@link #REFRESH_FRAMES}), or at once if a twin was given back to the
+	 * game since it was recorded (InstancedPipelines#unfit): recording checks again which of its render
+	 * types the GPU path can still draw (GpuEntities#drawable, its twins' ready()), so a player isn't
+	 * queued on a twin the game took back (drawn by nobody until the refresh).
+	 */
 	boolean due(AvatarRenderState state, long frame) {
+		//#if MC >= 26.4
+		if (twinBreaks != InstancedPipelines.breaks()) {
+			return true;
+		}
+		//#endif
 		// Spread over another REFRESH_FRAMES, so a crowd recorded together isn't recorded again all at once.
 		return frame - recordedFrame >= REFRESH_FRAMES + Math.floorMod(state.id, REFRESH_FRAMES);
 	}
