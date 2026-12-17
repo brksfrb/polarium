@@ -7,6 +7,7 @@ import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.BindGroupLayout;
+import com.mojang.blaze3d.pipeline.CompiledRenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.shaders.UniformType;
@@ -616,6 +617,85 @@ public final class GpuText implements GpuFeature {
 		return device.createBuffer(() -> label, usage, Math.max(size + size / 2, 64 * 1024));
 	}
 
+	//#if MC >= 26.3
+	private final Drawer drawer = new Drawer();
+
+	/** One group's tag batches into the game's pass (see {@link PassGuard#drawGroup}); reused. */
+	private final class Drawer implements PassGuard.Target<Batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline> {
+		@Nullable RenderPass pass;
+		@Nullable GpuBuffer items;
+		@Nullable GpuBuffer tagData;
+		RenderSystem.@Nullable AutoStorageIndexBuffer indices;
+		//#if MC >= 26.4
+		com.mojang.renderpearl.api.pipeline.RenderPassLayout.@Nullable Subpass active;
+		//#endif
+
+		@Override
+		public boolean empty(Batch batch) {
+			return batch.count == 0;
+		}
+
+		@Override
+		public @Nullable CompiledRenderPipeline compiled(Batch batch) {
+			//#if MC >= 26.4
+			// Its own (async) compile in the subpass it was made for; in any other (a mod's own layout,
+			// like TaCZ's hand stencil) compiled for it on first use, like the game's own pipeline there.
+			return InstancedPipelines.compiledFor(batch.pipeline, null, active);
+			//#else
+			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
+			return InstancedPipelines.compiled(batch.pipeline);
+			//#endif
+		}
+
+		@Override
+		public boolean fits(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
+			//#if MC >= 26.4
+			return InstancedPipelines.fits(compiled, active);
+			//#else
+			return true;
+			//#endif
+		}
+
+		@Override
+		public void unfit(Batch batch) {
+			//#if MC >= 26.4
+			InstancedPipelines.unfit(batch.pipeline, null, active);
+			//#endif
+		}
+
+		@Override
+		public void open(Batch batch) {
+		}
+
+		@Override
+		public void draw(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
+			PreparedRenderType type = batch.prepared;
+			int indexCount = (batch.maxVertices + 3) / 4 * 6;
+			pass.setPipeline(compiled);
+			//#if MC < 26.4
+			if (type.scissorState().enabled()) {
+				pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
+			}
+			//#endif
+			RenderSystem.bindDefaultUniforms(pass);
+			pass.setUniform("DynamicTransforms", type.dynamicTransforms());
+			pass.setUniform("PolariumInstances", tagData);
+			pass.setUniform("PolariumGlyphs", pool);
+			pass.setVertexBuffer(0, slots.slice());
+			pass.setVertexBuffer(1, items.slice(batch.offset, (long) batch.count * ITEM_BYTES));
+			for (PreparedRenderType.Texture texture : type.textures()) {
+				pass.setUniform(texture.name(), texture.textureView(), texture.sampler());
+			}
+			pass.setIndexBuffer(indices.getBuffer(indexCount), indices.type());
+			pass.drawIndexed(indexCount, batch.count, 0, 0, 0);
+		}
+
+		@Override
+		public void close() {
+		}
+	}
+	//#endif
+
 	private void draw(List<Batch> batches) {
 		int slot = (int) (frame % FRAMES_IN_FLIGHT);
 		GpuBuffer items = itemBuffers[slot];
@@ -624,22 +704,34 @@ public final class GpuText implements GpuFeature {
 			return;
 		}
 		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+		//#if MC >= 26.3
+		RenderPass pass = java.util.Objects.requireNonNull(this.pass, "no render pass");
+		drawer.pass = pass;
+		drawer.items = items;
+		drawer.tagData = tagData;
+		drawer.indices = indices;
+		try {
+			//#if MC >= 26.4
+			drawer.active = pass.activeSubpass();
+			InstancedPipelines.noteSubpass(drawer.active);
+			//#endif
+			PassGuard.drawGroup(batches, drawer);
+		} finally {
+			//#if MC >= 26.4
+			drawer.active = null;
+			//#endif
+			drawer.pass = null;
+			drawer.items = null;
+			drawer.tagData = null;
+			drawer.indices = null;
+		}
+		//#else
 		for (Batch batch : batches) {
 			if (batch.count == 0) {
 				continue;
 			}
 			PreparedRenderType type = batch.prepared;
 			int indexCount = (batch.maxVertices + 3) / 4 * 6;
-			//#if MC >= 26.3
-			RenderPass pass = java.util.Objects.requireNonNull(this.pass, "no render pass");
-			// Never RenderSystem.getCompiledPipeline: it can wait on a stalled compile forever (crash 596).
-			com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled = InstancedPipelines.compiled(batch.pipeline);
-			if (compiled == null) {
-				continue;
-			}
-			{
-				pass.setPipeline(compiled);
-			//#else
 			RenderTarget target = type.outputTarget().getRenderTarget();
 			GpuTextureView color = RenderSystem.outputColorTextureOverride != null
 					? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
@@ -649,12 +741,9 @@ public final class GpuText implements GpuFeature {
 			try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
 					.createRenderPass(() -> "Polarium name tags", color, Optional.empty(), depth, OptionalDouble.empty())) {
 				pass.setPipeline(batch.pipeline);
-			//#endif
-				//#if MC < 26.4
 				if (type.scissorState().enabled()) {
 					pass.enableScissor(type.scissorState().x(), type.scissorState().y(), type.scissorState().width(), type.scissorState().height());
 				}
-				//#endif
 				RenderSystem.bindDefaultUniforms(pass);
 				pass.setUniform("DynamicTransforms", type.dynamicTransforms());
 				pass.setUniform("PolariumInstances", tagData);
@@ -662,16 +751,13 @@ public final class GpuText implements GpuFeature {
 				pass.setVertexBuffer(0, slots.slice());
 				pass.setVertexBuffer(1, items.slice(batch.offset, (long) batch.count * ITEM_BYTES));
 				for (PreparedRenderType.Texture texture : type.textures()) {
-					//#if MC >= 26.3
-					pass.setUniform(texture.name(), texture.textureView(), texture.sampler());
-					//#else
 					pass.bindTexture(texture.name(), texture.textureView(), texture.sampler());
-					//#endif
 				}
 				pass.setIndexBuffer(indices.getBuffer(indexCount), indices.type());
 				pass.drawIndexed(indexCount, batch.count, 0, 0, 0);
 			}
 		}
+		//#endif
 	}
 
 	@Override
