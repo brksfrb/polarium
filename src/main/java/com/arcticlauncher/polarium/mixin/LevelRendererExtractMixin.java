@@ -109,7 +109,7 @@ abstract class LevelRendererExtractMixin {
 			}
 		}
 		int before = output.entityRenderStates.size();
-		ParallelExtract.extract(visible, partials, trusted, this::extractEntity, output.entityRenderStates);
+		ParallelExtract.extract(visible, this.entityRenderDispatcher, partials, trusted, this::extractEntity, output.entityRenderStates);
 		// The glow outlines need to know now (on 26.2 that's worked out later).
 		ParallelExtract.finish();
 		if (shouldShowEntityOutlines) {

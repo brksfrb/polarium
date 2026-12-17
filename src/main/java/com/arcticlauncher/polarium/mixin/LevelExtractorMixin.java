@@ -104,7 +104,7 @@ abstract class LevelExtractorMixin {
 				e -> (e != cameraEntity || detached || sleeping) && (!(e instanceof LocalPlayer) || cameraEntity == e),
 				e -> tickRateManager.isEntityFrozen(e) ? frozen : running, this::extractEntity, output.entityRenderStates);
 		// For the debug screen's entity count (the states land later; last frame's count).
-		output.lastEntityRenderStateCount = ParallelExtract.lastDrawn;
+		output.lastEntityRenderStateCount = ParallelExtract.lastDrawn();
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.EXTRACT_ENTITIES);
 		ci.cancel();
 	}

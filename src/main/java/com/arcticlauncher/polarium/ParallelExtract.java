@@ -1,116 +1,115 @@
 package com.arcticlauncher.polarium;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Block;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Entity render states made on several threads. Making one mostly reads the
  * entity (position, pose, equipment) into a fresh state object, so entities
- * can be done at once, as long as their renderer keeps nothing of its own
- * while doing it. Only Minecraft's own living-entity renderers are trusted;
- * any other entity is done on the render thread, as the game does. Mods that
- * change entity textures or models per entity (ETF, EMF) keep their own
- * state while doing this, so with them installed Polarium steps aside.
+ * can be done at once, as long as nothing on the way keeps anything of its
+ * own. Only when that's known: with no other mod's code anywhere on the way
+ * (see {@link ExtractHooks}, checked once at start), no other mod's items or
+ * blocks, and then only for the game's own living entities and their
+ * renderers (see {@link VanillaChain}); anything else is done on the render
+ * thread, as the game does.
+ *
+ * The render thread never waits for the helpers forever: if one of them is
+ * still on an entity after {@link #TIMEOUT_NANOS}, what no helper started is
+ * done on the render thread, except for entities with the stuck one's
+ * renderer, which are left out (hidden) until that helper comes out (see
+ * {@link EntityStates}); one warning with the helper's stack is logged, and
+ * parallel extraction stays off. That ends the wait, not every way to hang:
+ * if what got the helper stuck was another mod's shared structure broken by
+ * writes from several threads, the render thread can still get stuck in it
+ * on its own. Keeping such code off the helpers ({@link ExtractHooks}) is
+ * what prevents that.
  *
  * If a parallel frame ever fails, it's redone the game's way and parallel
  * extraction stays off. Turn it off with -Dpolarium.parallelExtract=false.
  */
 public final class ParallelExtract {
 	private static final Logger LOG = LoggerFactory.getLogger("Polarium");
-	/** Below this many visible entities, threads aren't worth waking. */
-	private static final int PARALLEL_MIN = 48;
-	private static final Map<Class<?>, Boolean> TRUSTED = new ConcurrentHashMap<>();
 	/**
-	 * Not with a mod that keeps shared things of its own while a state is made
-	 * (see {@link SharedStateMods}). Entity Texture Features alone only notes
-	 * which entity a state is of (checked: 7.2), safe on any thread.
+	 * How long the render thread waits for helpers still making states
+	 * (-Dpolarium.extractTimeoutMs). A frame's
+	 * whole extraction takes milliseconds even with thousands of entities;
+	 * this is only reached when a helper is stuck.
 	 */
-	private static volatile boolean enabled = !"false".equals(System.getProperty("polarium.parallelExtract"))
-			&& !SharedStateMods.any(id -> FabricLoader.getInstance().isModLoaded(id));
+	static final long TIMEOUT_NANOS = Math.max(1L, Long.getLong("polarium.extractTimeoutMs", 3000L)) * 1_000_000L;
+	/** Other mods' mixins {@link #allowed} looked at (all found fine if states are made on the helpers). */
+	private static Set<String> seen = Set.of();
+	private static final VanillaChain RENDERERS = new VanillaChain(LivingEntityRenderer.class, EntityRenderer.class, mixin -> seen.contains(mixin));
+	private static final VanillaChain ENTITIES = new VanillaChain(LivingEntity.class, Entity.class, mixin -> seen.contains(mixin));
+	private static final ExtractGate GATE = new ExtractGate(allowed(), TIMEOUT_NANOS);
+	private static final EntityStates<Entity, EntityRenderState> STATES = new EntityStates<>(GATE, new EntityStates.Trust<>() {
+		@Override
+		public boolean known(Entity entity, Object renderer) {
+			return Boolean.TRUE.equals(RENDERERS.known(renderer.getClass())) && Boolean.TRUE.equals(ENTITIES.known(entity.getClass()));
+		}
+
+		@Override
+		public boolean decide(Entity entity, Object renderer) {
+			return RENDERERS.decide(renderer.getClass()) & ENTITIES.decide(entity.getClass());
+		}
+	}, new EntityStates.Hooks<>() {
+		@Override
+		public void inLevel(boolean making) {
+			KeptStates.inLevel(making);
+		}
+
+		@Override
+		public boolean broughtUp() {
+			//#if MC >= 26.2
+			return LightStates.broughtUp();
+			//#else
+			return false;
+			//#endif
+		}
+	}, Timeline.ON);
 	private static boolean announced;
-	/** How many entities the last frame drew (for the benchmark). */
-	public static volatile int lastDrawn;
+
+	/** With -Dpolarium.debugTimeline: visibility tests of short lists, of long lists, and of untrusted entities one by one. */
+	public static final long[] VISIBLE_CALLS = EntityStates.VISIBLE_CALLS;
+	/** With the timeline: helper time in the level's extraction jobs, and in their visibility tests and state making. */
+	public static final java.util.concurrent.atomic.LongAdder JOB_NANOS = EntityStates.JOB_NANOS;
+	public static final java.util.concurrent.atomic.LongAdder VISIBLE_NANOS = EntityStates.VISIBLE_NANOS;
+	public static final java.util.concurrent.atomic.LongAdder MADE_NANOS = EntityStates.MADE_NANOS;
+	/** With the timeline: helper time in states made in full (not brought up), and how many. */
+	public static final java.util.concurrent.atomic.LongAdder FULL_NANOS = EntityStates.FULL_NANOS;
+	public static final java.util.concurrent.atomic.LongAdder FULL_COUNT = EntityStates.FULL_COUNT;
 
 	/** The game's own visibility test for one entity. */
 	public interface Visibility {
 		boolean visible(Entity entity);
 	}
 
-	/**
-	 * Which of {@code entities} are visible, and which have a trusted renderer
-	 * ({@code trusted}, filled in here). Trusted ones are tested on several
-	 * threads (the test reads the entity, the camera and the frustum); the rest
-	 * on this thread, in order.
-	 */
-	public static boolean[] visible(List<Entity> entities, EntityRenderDispatcher dispatcher, Visibility test, boolean[] trusted) {
-		int count = entities.size();
-		boolean[] visible = new boolean[count];
-		if (Timeline.ON) {
-			VISIBLE_CALLS[count < PARALLEL_MIN ? 0 : 1]++;
-		}
-		if (count < PARALLEL_MIN) {
-			for (int i = 0; i < count; i++) {
-				trusted[i] = trusted(dispatcher.getRenderer(entities.get(i)));
-				visible[i] = test.visible(entities.get(i));
-			}
-			return visible;
-		}
-		int parts = Workers.PARTS;
-		List<Runnable> jobs = new ArrayList<>(parts);
-		for (int p = 0; p < parts; p++) {
-			int from = count * p / parts;
-			int to = count * (p + 1) / parts;
-			jobs.add(() -> {
-				for (int i = from; i < to; i++) {
-					Entity entity = entities.get(i);
-					if (trusted(dispatcher.getRenderer(entity))) {
-						trusted[i] = true;
-						visible[i] = test.visible(entity);
-					}
-				}
-			});
-		}
-		try {
-			Workers.runAll(jobs);
-		} catch (RuntimeException | Error e) {
-			enabled = false;
-			LOG.error("Polarium: testing entity visibility on several threads failed; back to one thread from now on", e);
-			java.util.Arrays.fill(trusted, false);
-		}
-		for (int i = 0; i < count; i++) {
-			if (!trusted[i]) {
-				visible[i] = test.visible(entities.get(i));
-				if (Timeline.ON) {
-					VISIBLE_CALLS[2]++;
-				}
-			}
-		}
-		return visible;
-	}
-
-	/** With -Dpolarium.debugTimeline: visibility tests of short lists, of long lists, and of untrusted entities one by one. */
-	public static final long[] VISIBLE_CALLS = new long[3];
-	/** With the timeline: helper time in the level's extraction jobs, and in their visibility tests and state making. */
-	public static final java.util.concurrent.atomic.LongAdder JOB_NANOS = new java.util.concurrent.atomic.LongAdder();
-	public static final java.util.concurrent.atomic.LongAdder VISIBLE_NANOS = new java.util.concurrent.atomic.LongAdder();
-	public static final java.util.concurrent.atomic.LongAdder MADE_NANOS = new java.util.concurrent.atomic.LongAdder();
-	/** With the timeline: helper time in states made in full (not brought up), and how many. */
-	public static final java.util.concurrent.atomic.LongAdder FULL_NANOS = new java.util.concurrent.atomic.LongAdder();
-	public static final java.util.concurrent.atomic.LongAdder FULL_COUNT = new java.util.concurrent.atomic.LongAdder();
-
 	/** The game's own per-entity extraction (with whatever other mods add to it). */
 	public interface Extractor {
 		EntityRenderState extract(Entity entity, float partialTicks);
+	}
+
+	/** Which entities the frame shows, besides being visible: the game's camera rules (see LevelExtractorMixin). */
+	public interface Shown {
+		boolean shown(Entity entity);
+	}
+
+	/** An entity's partial tick this frame (frozen entities have their own). */
+	public interface Partial {
+		float of(Entity entity);
 	}
 
 	private ParallelExtract() {}
@@ -127,33 +126,129 @@ public final class ParallelExtract {
 		return LATE_JOIN;
 	}
 
+	/**
+	 * Whether the level's entities go through here rather than the game's own
+	 * code: while states are made on the helpers, and for as long as a helper
+	 * given up on is still stuck (its entities are left out meanwhile).
+	 */
 	public static boolean enabled() {
-		return enabled;
+		return STATES.active();
 	}
 
-	/** States being made on the helpers, added to the frame by {@link #finish}. */
-	private record Started(Workers.Started work, EntityRenderState[] states, List<Entity> entities, float[] partials, Extractor extractor,
-			boolean[] parallel, List<EntityRenderState> output) {}
-
-	private static Started started;
-
-	/** Which entities the frame shows, besides being visible: the game's camera rules (see LevelExtractorMixin). */
-	public interface Shown {
-		boolean shown(Entity entity);
+	/** How many entities the last frame drew (for the benchmark and the debug screen). */
+	public static int lastDrawn() {
+		return STATES.lastDrawn;
 	}
 
-	/** An entity's partial tick this frame (frozen entities have their own). */
-	public interface Partial {
-		float of(Entity entity);
+	/**
+	 * Whether states may be made on the helpers at all, decided once: not if
+	 * turned off, not with a mod known to keep shared state while states are
+	 * made ({@link SharedStateMods}), not with any other mod's mixin on the
+	 * way or {@value ExtractHooks#LIGHT_STATE} entrypoint ({@link ExtractHooks}),
+	 * and not with another mod's items or blocks (their code runs for held
+	 * items, armor and the blocks under a shadow). Anything unexpected while
+	 * finding out means no.
+	 */
+	private static boolean allowed() {
+		try {
+			return decideAllowed();
+		} catch (Throwable e) {
+			LOG.warn("Polarium: entity render states made on the render thread (whether other mods' code is safe on several threads"
+					+ " couldn't be checked)", e);
+			return false;
+		}
 	}
 
-	/** {@link #extractLevel} at work: everything needed to finish it. */
-	private record Level(Workers.Started work, List<Entity> entities, int count, boolean[] untrusted, EntityRenderState[] states,
-			EntityRenderDispatcher dispatcher, Visibility test, Shown shown, Partial partial, Extractor extractor, List<EntityRenderState> output) {}
+	private static boolean decideAllowed() {
+		if ("false".equals(System.getProperty("polarium.parallelExtract"))) {
+			return false;
+		}
+		if (SharedStateMods.any(id -> FabricLoader.getInstance().isModLoaded(id))) {
+			LOG.info("Polarium: entity render states made on the render thread (a mod that keeps shared state while they're made is installed)");
+			return false;
+		}
+		List<ExtractHooks.Hook> hooks = ExtractHooks.applied();
+		List<String> why = new ArrayList<>(ExtractHooks.blockers(hooks, ParallelExtract::vouched));
+		List<String> providers = new ArrayList<>();
+		FabricLoader.getInstance().getEntrypointContainers(ExtractHooks.LIGHT_STATE, Object.class)
+				.forEach(c -> providers.add(c.getProvider().getMetadata().getId()));
+		why.addAll(ExtractHooks.lightStateBlockers(providers, ParallelExtract::vouched));
+		why.addAll(moddedContent());
+		if (!why.isEmpty()) {
+			LOG.info("Polarium: entity render states made on the render thread: other mods' code runs while they're made, which may not be safe on"
+					+ " several threads at once: {}{}", String.join(", ", why.subList(0, Math.min(5, why.size()))),
+					why.size() > 5 ? " and " + (why.size() - 5) + " more" : "");
+			return false;
+		}
+		Set<String> names = new HashSet<>();
+		for (ExtractHooks.Hook hook : hooks) {
+			names.add(hook.mixin());
+		}
+		seen = names;
+		return true;
+	}
 
-	private static Level level;
-	private static boolean[] levelUntrusted = new boolean[0];
-	private static EntityRenderState[] levelStates = new EntityRenderState[0];
+	/** Whether a mod that may ({@link ExtractHooks#MAY_VOUCH}) says its hooks are safe on any thread. */
+	private static boolean vouched(String mod) {
+		return FabricLoader.getInstance().getModContainer(mod)
+				.map(container -> container.getMetadata().getCustomValue(ExtractHooks.VOUCH_KEY))
+				.map(value -> value.getType() == net.fabricmc.loader.api.metadata.CustomValue.CvType.BOOLEAN && value.getAsBoolean())
+				.orElse(false);
+	}
+
+	/** Other mods' item and block classes (registered by the time the game shows its first frame). */
+	private static List<String> moddedContent() {
+		List<String> out = new ArrayList<>();
+		try {
+			for (Item item : BuiltInRegistries.ITEM) {
+				if (!item.getClass().getName().startsWith("net.minecraft.")) {
+					out.add("item " + item.getClass().getName());
+					break;
+				}
+			}
+			for (Block block : BuiltInRegistries.BLOCK) {
+				if (!block.getClass().getName().startsWith("net.minecraft.")) {
+					out.add("block " + block.getClass().getName());
+					break;
+				}
+			}
+		} catch (RuntimeException e) {
+			out.add("the item and block registries can't be read");
+		}
+		return out;
+	}
+
+	private static void announce() {
+		if (!announced) {
+			announced = true;
+			LOG.info("Polarium: entity render states made on several threads");
+		}
+	}
+
+	/**
+	 * Which of {@code entities} are visible, and which have a trusted renderer
+	 * ({@code trusted}, filled in here). Trusted ones are tested on several
+	 * threads (the test reads the entity, the camera and the frustum); the rest
+	 * on this thread, in order.
+	 */
+	public static boolean[] visible(List<Entity> entities, EntityRenderDispatcher dispatcher, Visibility test, boolean[] trusted) {
+		return STATES.visible(entities, dispatcher::getRenderer, test::visible, trusted);
+	}
+
+	/**
+	 * Every visible entity's render state, added to {@code output} in order
+	 * ({@code trusted}: per entity, from {@link #visible}; {@code partials}:
+	 * per entity). With many entities, those with trusted renderers are made
+	 * on the helpers while this thread goes on with the rest of the frame's
+	 * extraction, and added by {@link #finish}.
+	 */
+	public static void extract(List<Entity> entities, EntityRenderDispatcher dispatcher, float[] partials, boolean[] trusted, Extractor extractor,
+			List<EntityRenderState> output) {
+		if (entities.size() >= EntityStates.PARALLEL_MIN && STATES.parallel()) {
+			announce();
+		}
+		STATES.extract(entities, dispatcher::getRenderer, trusted, (entity, i, helper) -> extractor.extract(entity, partials[i]), output);
+	}
 
 	/**
 	 * The level's entities' render states, added to {@code output} in the
@@ -165,77 +260,18 @@ public final class ParallelExtract {
 	 */
 	public static void extractLevel(List<Entity> entities, EntityRenderDispatcher dispatcher, Visibility test, Shown shown, Partial partial,
 			Extractor extractor, List<EntityRenderState> output) {
-		finish();
-		int count = entities.size();
-		if (levelUntrusted.length < count) {
-			int cap = Math.max(count, levelUntrusted.length * 2);
-			levelUntrusted = new boolean[cap];
-			levelStates = new EntityRenderState[cap];
+		if (entities.size() >= EntityStates.PARALLEL_MIN && STATES.parallel()) {
+			announce();
 		}
-		boolean[] untrusted = levelUntrusted;
-		EntityRenderState[] states = levelStates;
-		java.util.Arrays.fill(untrusted, 0, count, false);
-		java.util.Arrays.fill(states, 0, count, null);
-		if (count < PARALLEL_MIN) {
-			java.util.Arrays.fill(untrusted, 0, count, true);
-			level = new Level(null, entities, count, untrusted, states, dispatcher, test, shown, partial, extractor, output);
-			finish();
-			return;
-		}
-		if (!announced) {
-			announced = true;
-			LOG.info("Polarium: entity render states made on several threads");
-		}
-		int parts = Workers.PARTS;
-		List<Runnable> jobs = new ArrayList<>(parts);
-		for (int p = 0; p < parts; p++) {
-			int from = count * p / parts;
-			int to = count * (p + 1) / parts;
-			jobs.add(() -> {
-				KeptStates.inLevel(true);
-				try {
-					boolean timed = Timeline.ON;
-					long t0 = timed ? System.nanoTime() : 0;
-					long tVisible = 0;
-					long tMade = 0;
-					for (int i = from; i < to; i++) {
-						Entity entity = entities.get(i);
-						if (!trusted(dispatcher.getRenderer(entity))) {
-							untrusted[i] = true;
-							continue;
-						}
-						long a = timed ? System.nanoTime() : 0;
-						boolean visible = test.visible(entity) && shown.shown(entity);
-						long b = timed ? System.nanoTime() : 0;
-						tVisible += b - a;
-						if (visible) {
-							states[i] = made(entity, partial, extractor);
-							if (timed) {
-								long took = System.nanoTime() - b;
-								tMade += took;
-								//#if MC >= 26.2
-								if (!LightStates.broughtUp()) {
-									FULL_NANOS.add(took);
-									FULL_COUNT.increment();
-								}
-								//#endif
-							}
-							//#if MC >= 26.2
-							com.arcticlauncher.polarium.gpu.Crowd.precheck(states[i], dispatcher);
-							//#endif
-						}
-					}
-					if (timed) {
-						JOB_NANOS.add(System.nanoTime() - t0);
-						VISIBLE_NANOS.add(tVisible);
-						MADE_NANOS.add(tMade);
-					}
-				} finally {
-					KeptStates.inLevel(false);
-				}
-			});
-		}
-		level = new Level(Workers.start(jobs), entities, count, untrusted, states, dispatcher, test, shown, partial, extractor, output);
+		STATES.extractLevel(entities, dispatcher::getRenderer, entity -> test.visible(entity) && shown.shown(entity), (entity, i, helper) -> {
+			EntityRenderState state = made(entity, partial, extractor);
+			//#if MC >= 26.2
+			if (helper) {
+				com.arcticlauncher.polarium.gpu.Crowd.precheck(state, dispatcher);
+			}
+			//#endif
+			return state;
+		}, output);
 	}
 
 	/** As the game does for an entity it shows: one in its first tick has no previous position yet. */
@@ -248,171 +284,9 @@ public final class ParallelExtract {
 		return extractor.extract(entity, partial.of(entity));
 	}
 
-	private static void finishLevel() {
-		Level work = level;
-		if (work == null) {
-			return;
-		}
-		level = null;
-		int count = work.count;
-		boolean[] untrusted = work.untrusted;
-		EntityRenderState[] states = work.states;
-		if (work.work != null) {
-			try {
-				Workers.join(work.work);
-			} catch (RuntimeException | Error e) {
-				enabled = false;
-				LOG.error("Polarium: making entity render states on several threads failed; back to one thread from now on", e);
-				java.util.Arrays.fill(states, 0, count, null);
-				java.util.Arrays.fill(untrusted, 0, count, true);
-			}
-		}
-		KeptStates.inLevel(true);
-		try {
-			for (int i = 0; i < count; i++) {
-				if (untrusted[i]) {
-					Entity entity = work.entities.get(i);
-					if (Timeline.ON) {
-						VISIBLE_CALLS[2]++;
-					}
-					if (work.test.visible(entity) && work.shown.shown(entity)) {
-						states[i] = made(entity, work.partial, work.extractor);
-					}
-				}
-			}
-		} finally {
-			KeptStates.inLevel(false);
-		}
-		int drawn = 0;
-		for (int i = 0; i < count; i++) {
-			EntityRenderState state = states[i];
-			if (state != null) {
-				work.output.add(state);
-				drawn++;
-				states[i] = null;
-			}
-		}
-		lastDrawn = drawn;
-	}
-
-	/**
-	 * Every visible entity's render state, added to {@code output} in order
-	 * ({@code trusted}: per entity, from {@link #visible}). With many
-	 * entities, those with trusted renderers are made on the helpers while
-	 * this thread goes on with the rest of the frame's extraction (blocks,
-	 * particles, sky, the HUD), and added by {@link #finish}: nothing reads
-	 * the level's entity states before the frame is drawn.
-	 */
-	public static void extract(List<Entity> entities, float[] partials, boolean[] trusted, Extractor extractor, List<EntityRenderState> output) {
-		finish();
-		int count = entities.size();
-		lastDrawn = count;
-		EntityRenderState[] states = new EntityRenderState[count];
-		if (count < PARALLEL_MIN) {
-			serialInLevel(entities, partials, extractor, states, null);
-			addAll(states, output);
-			return;
-		}
-		if (!announced) {
-			announced = true;
-			LOG.info("Polarium: entity render states made on several threads");
-		}
-		// Untrusted renderers first, on this thread, in order.
-		boolean[] parallel = new boolean[count];
-		List<Integer> queue = new ArrayList<>(count);
-		for (int i = 0; i < count; i++) {
-			if (trusted[i]) {
-				parallel[i] = true;
-				queue.add(i);
-			}
-		}
-		boolean[] untrusted = new boolean[count];
-		for (int i = 0; i < count; i++) {
-			untrusted[i] = !parallel[i];
-		}
-		serialInLevel(entities, partials, extractor, states, untrusted);
-		int parts = Workers.PARTS;
-		List<Runnable> jobs = new ArrayList<>(parts);
-		for (int p = 0; p < parts; p++) {
-			int from = queue.size() * p / parts;
-			int to = queue.size() * (p + 1) / parts;
-			jobs.add(() -> {
-				KeptStates.inLevel(true);
-				try {
-					for (int k = from; k < to; k++) {
-						int i = queue.get(k);
-						states[i] = extractor.extract(entities.get(i), partials[i]);
-						//#if MC >= 26.2
-						com.arcticlauncher.polarium.gpu.Crowd.precheck(states[i]);
-						//#endif
-					}
-				} finally {
-					KeptStates.inLevel(false);
-				}
-			});
-		}
-		started = new Started(Workers.start(jobs), states, entities, partials, extractor, parallel, output);
-	}
-
 	/** The entity states {@link #extract} or {@link #extractLevel} left on the helpers, waited for and added to the frame (if any are left). */
 	public static void finish() {
-		finishLevel();
-		Started work = started;
-		if (work == null) {
-			return;
-		}
-		started = null;
-		try {
-			Workers.join(work.work);
-		} catch (RuntimeException | Error e) {
-			enabled = false;
-			LOG.error("Polarium: making entity render states on several threads failed; back to one thread from now on", e);
-			serialInLevel(work.entities, work.partials, work.extractor, work.states, work.parallel);
-		}
-		addAll(work.states, work.output);
-	}
-
-	private static void addAll(EntityRenderState[] states, List<EntityRenderState> output) {
-		for (EntityRenderState state : states) {
-			output.add(state);
-		}
-	}
-
-	private static void serialInLevel(List<Entity> entities, float[] partials, Extractor extractor, EntityRenderState[] states, boolean[] only) {
-		KeptStates.inLevel(true);
-		try {
-			serial(entities, partials, extractor, states, only);
-		} finally {
-			KeptStates.inLevel(false);
-		}
-	}
-
-	/** On this thread: every entity, or only those marked in {@code only}. */
-	private static void serial(List<Entity> entities, float[] partials, Extractor extractor, EntityRenderState[] states,
-			boolean[] only) {
-		for (int i = 0; i < entities.size(); i++) {
-			if (only == null || only[i]) {
-				states[i] = extractor.extract(entities.get(i), partials[i]);
-			}
-		}
-	}
-
-	/** The last renderer class asked about, and the answer: a crowd is mostly one kind of entity (several threads ask at once). */
-	private static volatile Last last = new Last(Object.class, false);
-
-	private record Last(Class<?> type, boolean trusted) {}
-
-	/** Minecraft's own living-entity renderers only. */
-	private static boolean trusted(EntityRenderer<?, ?> renderer) {
-		Class<?> type = renderer.getClass();
-		Last known = last;
-		if (known.type == type) {
-			return known.trusted;
-		}
-		boolean trusted = TRUSTED.computeIfAbsent(type,
-				t -> LivingEntityRenderer.class.isAssignableFrom(t) && t.getName().startsWith("net.minecraft."));
-		last = new Last(type, trusted);
-		return trusted;
+		STATES.finish();
 	}
 
 	private static boolean loaded(String... ids) {
