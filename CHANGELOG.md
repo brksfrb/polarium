@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Minecraft 26.1.2 to 26.4: no more endless freeze when another mod's code gets stuck while Polarium makes entity render states on its helper threads (crash 1061: the render thread waited in `Workers.join` forever). Entity render states are only made on the helpers for an allowlist: Minecraft's own living-entity renderers that no other mod has hooked anywhere a state is made (the mixins of Sodium, Entity Culling, Entity Texture Features and Fabric API there were read and are allowed). Everything else is made on the render thread. And the render thread now waits at most 3 s (`-Dpolarium.extractTimeoutMs`): then it makes what no helper started itself, leaves the one entity a helper is stuck in out of that frame, logs one warning with the stuck helper's stack, and makes all states on the render thread from then on.
+
 ## 0.34.0
 
 - Minecraft 26.4: no more crash when a mod draws the first-person hand in a render pass of its own (TaCZ's "hand stencil", crash group 1058/1055). Polarium set its instanced pipeline, compiled for the game's "Color + Depth" subpass, in that pass; RenderPearl refused it, the batch's debug group stayed open, and closing the pass killed the frame. Polarium now draws each batch with its pipeline compiled for the pass's active subpass, the way the game draws its own render types: the first time it meets another subpass (a mod's own layout, or the game's "Color + Depth" for a see-through name tag in the hand or a GUI view) it compiles its pipeline for it and keeps it. Nothing Polarium takes onto the GPU is dropped: the first-person gun and arm, crowd players, items and name tags draw in every pass, and no pass turns the GPU path off for the world or for the session.

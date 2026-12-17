@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -85,6 +86,8 @@ public final class Workers {
 		final AtomicInteger next = new AtomicInteger();
 		final AtomicInteger finished = new AtomicInteger();
 		final AtomicReference<Throwable> failure = new AtomicReference<>();
+		/** The thread on each job while it runs (for the report when a job never ends). */
+		final AtomicReferenceArray<Thread> runners;
 		final Thread caller;
 		final AtomicLong jobTime;
 		/** Helpers with a lower index than this take part. */
@@ -93,6 +96,7 @@ public final class Workers {
 		Batch(List<Runnable> jobs, Thread caller, int helpers) {
 			this.jobs = jobs;
 			this.count = jobs.size();
+			this.runners = new AtomicReferenceArray<>(count);
 			this.caller = caller;
 			this.helpers = helpers;
 			this.jobTime = TIMING ? new AtomicLong() : null;
@@ -102,10 +106,13 @@ public final class Workers {
 			int i;
 			while ((i = next.getAndIncrement()) < count) {
 				long jobStart = jobTime != null ? System.nanoTime() : 0;
+				runners.set(i, Thread.currentThread());
 				try {
 					jobs.get(i).run();
 				} catch (Throwable e) {
 					failure.compareAndSet(null, e);
+				} finally {
+					runners.set(i, null);
 				}
 				if (jobTime != null) {
 					jobTime.addAndGet(System.nanoTime() - jobStart);
@@ -268,24 +275,60 @@ public final class Workers {
 
 	/** Help with what's left of {@link #start}ed jobs and wait for them; throws the first failure. Once only. */
 	public static void join(Started started) {
+		join(started, Long.MAX_VALUE);
+	}
+
+	/**
+	 * {@link #join}, waiting at most {@code timeoutNanos} (counted once this
+	 * thread has done all the jobs it could take): false if a helper's job
+	 * still hadn't finished by then. The caller then goes on without it (see
+	 * {@link Claims}) and may ask {@link #stuck} which threads are still in
+	 * the batch; failures are only thrown when every job finished.
+	 */
+	public static boolean join(Started started, long timeoutNanos) {
 		if (started.batch == null || started.joined) {
-			return;
+			return true;
 		}
 		started.joined = true;
 		Batch batch = started.batch;
 		try {
 			batch.drain();
-			long until = System.nanoTime() + CALLER_WATCH_NANOS;
+			long now = System.nanoTime();
+			long until = now + CALLER_WATCH_NANOS;
 			while (!batch.done() && System.nanoTime() < until) {
 				Thread.onSpinWait();
 			}
+			long deadline = timeoutNanos == Long.MAX_VALUE ? Long.MAX_VALUE : now + timeoutNanos;
 			while (!batch.done()) {
-				LockSupport.park(Workers.class);
+				if (deadline == Long.MAX_VALUE) {
+					LockSupport.park(Workers.class);
+					continue;
+				}
+				long left = deadline - System.nanoTime();
+				if (left <= 0) {
+					return false;
+				}
+				LockSupport.parkNanos(Workers.class, left);
 			}
 			rethrow(batch.failure.get());
+			return true;
 		} finally {
 			OWNER.set(null);
 		}
+	}
+
+	/** The threads still running jobs of {@code started} (after {@link #join} gave up on it). */
+	public static List<Thread> stuck(Started started) {
+		List<Thread> threads = new java.util.ArrayList<>();
+		if (started.batch != null) {
+			for (int i = 0; i < started.batch.count; i++) {
+				Thread thread = started.batch.runners.get(i);
+				if (thread != null && !threads.contains(thread)) {
+					threads.add(thread);
+				}
+			}
+		}
+		return threads;
 	}
 
 	private static void runHere(List<Runnable> jobs) {
