@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.33.1
+
+- Minecraft 26.1.2 to 26.4: the game no longer freezes with Health Indicators installed. That mod keeps every entity's render state in one shared map while the state is made, which only works on one thread; Polarium now makes entity render states on the render thread when it is installed, as it already does with Entity Model Features and Figura.
+
 ## 0.33.0
 
 - **Minecraft 26.4.** Instanced entity, item and block draws use the game's
