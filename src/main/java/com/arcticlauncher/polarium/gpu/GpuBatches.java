@@ -10,6 +10,7 @@ import com.mojang.blaze3d.systems.ScissorState;
 import net.minecraft.client.renderer.rendertype.OutputTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 //#endif
+import com.mojang.blaze3d.pipeline.CompiledRenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.GpuDevice;
@@ -124,8 +125,11 @@ public final class GpuBatches implements GpuFeature {
 
 	/** True when a group is being prepared and the GPU path is on. */
 	boolean preparing() {
-		return current != null && !disabled;
+		return current != null && !disabled && capturing;
 	}
+
+	/** Whether this frame's context draws into passes Polarium can draw in (see {@link PassGuard.Contexts}). */
+	private boolean capturing = true;
 
 	/** The game is about to prepare a group of model submits. */
 	@Override
@@ -134,6 +138,7 @@ public final class GpuBatches implements GpuFeature {
 		List<Batch> group = new ArrayList<>();
 		groups.add(group);
 		current = group;
+		capturing = PassGuard.CONTEXTS.capturing();
 	}
 
 	@Override
@@ -299,6 +304,20 @@ public final class GpuBatches implements GpuFeature {
 	/** Draw group {@code groupIndex} into the game's open pass (in transparency stage {@code stage}, if any). */
 	@Override
 	public void executeGroup(int groupIndex, RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage) {
+		//#if MC >= 26.4
+		// A pass of a mod's own layout (TaCZ's hand stencil): none of the twins fit it. Draw nothing
+		// into it, and let the game take this context's models from the next frame on.
+		boolean known;
+		try {
+			known = InstancedPipelines.knownSubpass(pass.activeSubpass());
+		} catch (RuntimeException e) {
+			known = false;
+		}
+		PassGuard.CONTEXTS.observe(known);
+		if (!known) {
+			return;
+		}
+		//#endif
 		this.pass = pass;
 		this.stage = stage;
 		try {
@@ -316,28 +335,33 @@ public final class GpuBatches implements GpuFeature {
 
 	/** Draw this group's batches (the game draws the rest of the group after). */
 	@Override
-
 	public void executeGroup(int groupIndex) {
 		if (groupIndex < 0 || groupIndex >= groups.size() || groups.get(groupIndex).isEmpty()) {
 			return;
 		}
+		boolean timed = false;
 		try {
 			upload(true);
-			if (!uploaded || disabled()) {
+			if (!uploaded || disabled() || activeSlot < 0) {
 				return;
 			}
 			com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.CROWD_DRAWS);
-			if (activeSlot < 0) {
-				return;
-			}
+			timed = true;
 			//#if MC >= 26.3
-			drawInto(java.util.Objects.requireNonNull(pass, "no render pass"), stage, groups.get(groupIndex), instanceBuffers[activeSlot], drawBuffers[activeSlot]);
+			drawer.drawInto(java.util.Objects.requireNonNull(pass, "no render pass"), stage, instanceBuffers[activeSlot], drawBuffers[activeSlot]);
+			PassGuard.drawGroup(groups.get(groupIndex), drawer);
 			//#else
 			drawAll(groups.get(groupIndex), instanceBuffers[activeSlot], drawBuffers[activeSlot]);
 			//#endif
-			com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.CROWD_DRAWS);
 		} catch (RuntimeException e) {
 			disable("drawing models on the GPU failed", e);
+		} finally {
+			//#if MC >= 26.3
+			drawer.done();
+			//#endif
+			if (timed) {
+				com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.CROWD_DRAWS);
+			}
 		}
 	}
 
@@ -492,33 +516,80 @@ public final class GpuBatches implements GpuFeature {
 	}
 
 	//#if MC >= 26.3
+	private final Drawer drawer = new Drawer();
+
 	/**
 	 * A group's batches into the game's own render pass, each one instanced draw set up the way
 	 * the game draws its render type (PreparedRenderType.draw): compiled pipeline (the stage's
 	 * transparency pipeline in an OIT stage), scissor, default uniforms, dynamic transforms and
-	 * textures, plus the instances and the batch's draw data.
+	 * textures, plus the instances and the batch's draw data. {@link PassGuard#drawGroup} keeps the
+	 * pass balanced and skips pipelines that don't fit its subpass. One per GpuBatches, reused.
 	 */
-	private static void drawInto(RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage, List<Batch> batches,
-			GpuBuffer instances, GpuBuffer draws) {
-		RenderSystem.AutoStorageIndexBuffer indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-		for (Batch batch : batches) {
-			PreparedRenderType type = batch.prepared;
+	private static final class Drawer implements PassGuard.Target<Batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline> {
+		private @Nullable RenderPass pass;
+		private net.minecraft.client.renderer.oit.@Nullable OitStage stage;
+		private @Nullable GpuBuffer instances;
+		private @Nullable GpuBuffer draws;
+		private RenderSystem.@Nullable AutoStorageIndexBuffer indices;
+		private @Nullable String label;
+		private final java.util.function.Supplier<String> debugLabel = () -> label;
+
+		void drawInto(RenderPass pass, net.minecraft.client.renderer.oit.@Nullable OitStage stage, GpuBuffer instances, GpuBuffer draws) {
+			this.pass = pass;
+			this.stage = stage;
+			this.instances = instances;
+			this.draws = draws;
+			this.indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+		}
+
+		void done() {
+			pass = null;
+			stage = null;
+			instances = null;
+			draws = null;
+			indices = null;
+		}
+
+		@Override
+		public @Nullable CompiledRenderPipeline compiled(Batch batch) {
 			// Never RenderSystem.getCompiledPipeline: on a twin not in the game's cache it waits on the
 			// compile, forever if that stalls (crash 596). One not compiled (yet) isn't drawn: the game's
 			// pipelines draw entities until their twins are ready (InstancedPipelines.ready).
 			//#if MC >= 26.4
-			var compiled = InstancedPipelines.compiled(batch.pipeline, stage);
+			return InstancedPipelines.compiled(batch.pipeline, stage);
 			//#else
+			PreparedRenderType type = batch.prepared;
 			RenderPipeline pipeline = stage != null && type.oitPipelineSet() != null
 					? InstancedPipelines.twin(type.oitPipelineSet().getPipeline(stage), batch.mesh.vertexShader)
 					: batch.pipeline;
-			var compiled = InstancedPipelines.compiled(pipeline);
+			return InstancedPipelines.compiled(pipeline);
 			//#endif
-			if (compiled == null) {
-				continue;
-			}
+		}
+
+		@Override
+		public boolean fits(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
+			//#if MC >= 26.4
+			return InstancedPipelines.fits(compiled, batch.pipeline, stage, pass.activeSubpass());
+			//#else
+			return true;
+			//#endif
+		}
+
+		@Override
+		public void misfit(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
+			InstancedPipelines.reject(batch.pipeline);
+		}
+
+		@Override
+		public void open(Batch batch) {
+			label = "Polarium instanced " + batch.prepared.name();
+			pass.pushDebugGroup(debugLabel);
+		}
+
+		@Override
+		public void draw(Batch batch, com.mojang.blaze3d.pipeline.CompiledRenderPipeline compiled) {
+			PreparedRenderType type = batch.prepared;
 			int indexCount = batch.mesh.vertexCount / 4 * 6;
-			pass.pushDebugGroup(() -> "Polarium instanced " + type.name());
 			pass.setPipeline(compiled);
 			//#if MC < 26.4
 			if (type.scissorState().enabled()) {
@@ -536,6 +607,10 @@ public final class GpuBatches implements GpuFeature {
 			}
 			pass.setIndexBuffer(indices.getBuffer(indexCount), indices.type());
 			pass.drawIndexed(indexCount, batch.instances, 0, 0, 0);
+		}
+
+		@Override
+		public void close() {
 			pass.popDebugGroup();
 		}
 	}
@@ -664,10 +739,15 @@ public final class GpuBatches implements GpuFeature {
 		}
 	}
 
+	/** The GPU path is off for good; never throws (it runs while the game's pass is open). */
 	static void disable(String what, Throwable e) {
 		if (!disabled) {
 			disabled = true;
-			LOG.error("Polarium: {}; models are drawn the game's way from now on", what, e);
+			try {
+				LOG.error("Polarium: {}; models are drawn the game's way from now on", what, e);
+			} catch (Throwable ignored) {
+				// A broken logger must not take the frame down with it.
+			}
 		}
 	}
 

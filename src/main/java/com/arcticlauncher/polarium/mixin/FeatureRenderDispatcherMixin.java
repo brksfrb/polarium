@@ -27,6 +27,8 @@ abstract class FeatureRenderDispatcherMixin {
 	private void polarium$prepareStarts(FeatureFrameContext context, SubmitNodeStorage storage,
 			CallbackInfoReturnable<FeatureRenderDispatcher.PreparedFrame> cir) {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.PREPARE_FRAME);
+		// Which frame this is (the world's, the hand's): whether its models go onto the GPU (see PassGuard).
+		com.arcticlauncher.polarium.gpu.PassGuard.CONTEXTS.begin(storage);
 	}
 
 	@Inject(method = "prepareFrameWithContext", at = @At("RETURN"))

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.33.2
+
+- Minecraft 26.4: no more crash when a mod draws the first-person hand in a render pass of its own (TaCZ's "hand stencil", crash group 1058/1055). Polarium set its instanced pipeline, compiled for the game's "Color + Depth" pass, in that pass; RenderPearl refused it, the batch's debug group stayed open, and closing the pass killed the frame. Polarium now checks the pass's active subpass before drawing: in a pass of a mod's own layout it draws nothing, and that frame (the hand, say) is left to the game until its pass is the game's again; the world keeps the GPU path. A batch whose pipeline doesn't fit the game's own pass goes back to the game's way for that render type, not for everything.
+- Minecraft 26.3 and 26.4: every debug group Polarium opens in the game's pass is closed even when its draw throws, so a failed draw can no longer leave the pass broken, and turning the GPU path off after an error can't throw itself.
+
 ## 0.33.1
 
 - Minecraft 26.1.2 to 26.4: the game no longer freezes with Health Indicators installed. That mod keeps every entity's render state in one shared map while the state is made, which only works on one thread; Polarium now makes entity render states on the render thread when it is installed, as it already does with Entity Model Features and Figura.

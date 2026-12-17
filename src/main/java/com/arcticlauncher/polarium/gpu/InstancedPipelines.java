@@ -72,6 +72,12 @@ final class InstancedPipelines {
 		final AsyncCompile<CompiledRenderPipeline> compile;
 		/** Other twins it can't draw without (26.3: its transparency stages' twins). */
 		volatile List<Twin> alsoNeeds = List.of();
+		/** Found not to fit the pass the game draws its render type in (see {@link #reject}): the game draws it. */
+		volatile boolean rejected;
+		//#if MC >= 26.4
+		/** The subpass it is compiled for. */
+		final Subpass subpass;
+		//#endif
 
 		//#if MC >= 26.4
 		Twin(RenderPipeline original, RenderPipeline pipeline, Subpass subpass) {
@@ -79,6 +85,9 @@ final class InstancedPipelines {
 		Twin(RenderPipeline original, RenderPipeline pipeline) {
 		//#endif
 			this.pipeline = pipeline;
+			//#if MC >= 26.4
+			this.subpass = subpass;
+			//#endif
 			this.compile = new AsyncCompile<>(new AsyncCompile.Compiler<>() {
 				//#if MC >= 26.3
 				private PipelineCache cache;
@@ -134,6 +143,9 @@ final class InstancedPipelines {
 
 		/** Compiled and ready, with everything it also needs; on the render thread, moves the compiles along first. */
 		boolean ready() {
+			if (rejected) {
+				return false;
+			}
 			boolean renderThread = RenderSystem.isOnRenderThread();
 			boolean ready = (renderThread ? compile.advance() : compile.ready()) != null;
 			for (Twin other : alsoNeeds) {
@@ -359,11 +371,70 @@ final class InstancedPipelines {
 	//#if MC >= 26.4
 	/** Use exactly the stage twins checked before accepting the submit, in OitStage.values() order. */
 	static @Nullable CompiledRenderPipeline compiled(RenderPipeline twin, @Nullable OitStage stage) {
-		if (stage == null) {
-			return compiled(twin);
+		Twin entry = stageTwin(twin, stage);
+		return entry != null ? entry.compile.advance() : null;
+	}
+
+	/** The twin drawn in {@code stage} (null: the twin itself), or null if there's none. */
+	private static @Nullable Twin stageTwin(RenderPipeline twin, @Nullable OitStage stage) {
+		Twin entry = BY_PIPELINE.get(twin);
+		if (entry == null || stage == null) {
+			return entry;
 		}
-		List<Twin> stages = BY_PIPELINE.get(twin).alsoNeeds;
-		return stages.isEmpty() ? null : stages.get(stage.ordinal()).compile.advance();
+		List<Twin> stages = entry.alsoNeeds;
+		return stage.ordinal() < stages.size() ? stages.get(stage.ordinal()) : null;
+	}
+
+	/**
+	 * Whether {@code compiled} (the twin {@code twin} drawn in {@code stage}) can be set in a pass whose
+	 * active subpass is {@code active}: RenderPearl throws on any other (FrontendRenderPass.setPipeline).
+	 */
+	static boolean fits(CompiledRenderPipeline compiled, RenderPipeline twin, @Nullable OitStage stage, Subpass active) {
+		Subpass compiledFor;
+		if (compiled instanceof com.mojang.renderpearl.frontend.FrontendRenderPipeline frontend) {
+			compiledFor = frontend.subpass();
+		} else {
+			Twin entry = stageTwin(twin, stage);
+			compiledFor = entry != null ? entry.subpass : null;
+		}
+		return PassGuard.sameSubpass(compiledFor, active);
+	}
+
+	private static Object @Nullable [] knownSubpasses;
+
+	/**
+	 * Whether {@code active} is one of the game's own subpasses Polarium compiles twins for (plain
+	 * color + depth, color only, the transparency stages). Anything else is a pass a mod opened with
+	 * a layout of its own (TaCZ's hand stencil): Polarium leaves that context to the game.
+	 */
+	static boolean knownSubpass(Subpass active) {
+		Object[] known = knownSubpasses;
+		if (known == null) {
+			OitStage[] stages = OitStage.values();
+			known = new Object[2 + stages.length];
+			known[0] = RenderPassLayouts.COLOR_DEPTH.subpass(0);
+			known[1] = RenderPassLayouts.COLOR_ONLY.subpass(0);
+			for (int i = 0; i < stages.length; i++) {
+				known[2 + i] = stages[i].subpass();
+			}
+			knownSubpasses = known;
+		}
+		return PassGuard.isKnown(active, known);
+	}
+	//#endif
+
+	//#if MC >= 26.3
+	/**
+	 * The twin {@code twin} doesn't fit the pass the game draws its render type in: from now on the
+	 * game draws that render type its own way (instead of Polarium skipping it every frame).
+	 */
+	static void reject(RenderPipeline twin) {
+		Twin entry = BY_PIPELINE.get(twin);
+		if (entry != null && !entry.rejected) {
+			entry.rejected = true;
+			LOG.warn("Polarium: {} doesn't fit the render pass the game draws it in; the game draws it its own way from now on",
+					twin.getLocation());
+		}
 	}
 	//#endif
 

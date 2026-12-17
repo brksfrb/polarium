@@ -57,7 +57,13 @@ public final class ShaderSources {
 	public static final Identifier TERRAIN_SHADER = Identifier.withDefaultNamespace("core/terrain");
 	public static final Identifier TERRAIN_MULTIDRAW_SHADER = Identifier.fromNamespaceAndPath("polarium", "core/terrain_multidraw");
 	private static final Pattern CHUNK_VISIBILITY = Pattern.compile("\\bChunkVisibility\\b");
+	//#if MC >= 26.4
+	// 26.4 keeps sampleNearest/sampleRGSS in texture_sampling.glsl, included before terrainglobals.glsl
+	// declares TextureSize: the rewrite (written for 26.2/26.3) would not compile there if it ever matched.
+	private static final boolean OPT_TERRAIN_SHADER = false;
+	//#else
 	private static final boolean OPT_TERRAIN_SHADER = !"false".equals(System.getProperty("polarium.terrainShaderOpt"));
+	//#endif
 
 	/**
 	 * Losslessly optimizes vanilla {@code core/terrain.fsh} when the exact

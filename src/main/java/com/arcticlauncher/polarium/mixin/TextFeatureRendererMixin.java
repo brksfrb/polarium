@@ -67,11 +67,11 @@ abstract class TextFeatureRendererMixin implements GpuBatchesHolder {
 				}
 				fallback.add(submit);
 			} else {
-				boolean outlineOk = entry.outline instanceof GlyphRuns.Holder
-						&& polarium$gpu.capture(entry.outline, Font.DisplayMode.NORMAL, submit.pose(), submit.lightCoords());
-				boolean mainOk = outlineOk && entry.main instanceof GlyphRuns.Holder
-						&& polarium$gpu.capture(entry.main, Font.DisplayMode.POLYGON_OFFSET, submit.pose(), submit.lightCoords());
-				if (!mainOk) {
+				// Both or neither: an outline taken alone was drawn again by the game with the main text.
+				boolean both = entry.outline instanceof GlyphRuns.Holder && entry.main instanceof GlyphRuns.Holder
+						&& polarium$gpu.captureBoth(entry.outline, Font.DisplayMode.NORMAL, entry.main, Font.DisplayMode.POLYGON_OFFSET,
+								submit.pose(), submit.lightCoords());
+				if (!both) {
 					fallback.add(submit);
 				}
 			}
