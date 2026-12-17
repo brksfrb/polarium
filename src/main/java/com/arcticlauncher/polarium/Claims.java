@@ -98,4 +98,15 @@ public final class Claims {
 	public void clear(int i) {
 		results[i] = null;
 	}
+
+	/** How many results are held (for tests: none past a frame). */
+	int held() {
+		int n = 0;
+		for (Object result : results) {
+			if (result != null) {
+				n++;
+			}
+		}
+		return n;
+	}
 }

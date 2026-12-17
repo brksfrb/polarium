@@ -251,13 +251,14 @@ public final class Workers {
 
 	/**
 	 * Hand jobs to the helpers and return at once: the caller does other
-	 * work meanwhile, then {@link #join}s (helping with what's left). Until
+	 * work meanwhile, then {@link #join}s. Until
 	 * then, its other batches run on its own thread. Jobs it can't hand over
 	 * are done here, before returning.
 	 */
 	public static Started start(List<Runnable> jobs) {
 		Thread caller = Thread.currentThread();
-		int helpers = Math.min(active, jobs.size());
+		// One more helper than runAll takes: a join with a time-out leaves the jobs to the helpers.
+		int helpers = active <= 0 ? 0 : Math.min(Math.min(active + 1, HELPERS), jobs.size());
 		if (helpers <= 0 || jobs.isEmpty() || caller instanceof Helper || !OWNER.compareAndSet(null, caller)) {
 			runHere(jobs);
 			return DONE;
@@ -275,46 +276,101 @@ public final class Workers {
 
 	/** Help with what's left of {@link #start}ed jobs and wait for them; throws the first failure. Once only. */
 	public static void join(Started started) {
-		join(started, Long.MAX_VALUE);
+		joinHelping(started);
 	}
 
 	/**
-	 * {@link #join}, waiting at most {@code timeoutNanos} (counted once this
-	 * thread has done all the jobs it could take): false if a helper's job
-	 * still hadn't finished by then. The caller then goes on without it (see
-	 * {@link Claims}) and may ask {@link #stuck} which threads are still in
-	 * the batch; failures are only thrown when every job finished.
+	 * {@link #join}, waiting at most {@code timeoutNanos}: false if a job
+	 * still hadn't finished by then. The caller doesn't take any of the jobs
+	 * itself, so whatever a stuck helper is stuck in can't hold it too: it
+	 * only waits. It then goes on without the batch (see {@link Claims}) and
+	 * may ask {@link #stuck} which threads are still in it, and
+	 * {@link #finished} whether they've come out; failures are only thrown
+	 * when every job finished.
 	 */
 	public static boolean join(Started started, long timeoutNanos) {
+		if (timeoutNanos == Long.MAX_VALUE) {
+			joinHelping(started);
+			return true;
+		}
 		if (started.batch == null || started.joined) {
 			return true;
 		}
 		started.joined = true;
 		Batch batch = started.batch;
 		try {
-			batch.drain();
-			long now = System.nanoTime();
-			long until = now + CALLER_WATCH_NANOS;
+			long until = System.nanoTime() + CALLER_WATCH_NANOS;
 			while (!batch.done() && System.nanoTime() < until) {
 				Thread.onSpinWait();
 			}
-			long deadline = timeoutNanos == Long.MAX_VALUE ? Long.MAX_VALUE : now + timeoutNanos;
-			while (!batch.done()) {
-				if (deadline == Long.MAX_VALUE) {
-					LockSupport.park(Workers.class);
-					continue;
-				}
-				long left = deadline - System.nanoTime();
-				if (left <= 0) {
-					return false;
-				}
-				LockSupport.parkNanos(Workers.class, left);
+			if (!await(batch::done, timeoutNanos, System::nanoTime)) {
+				return false;
 			}
 			rethrow(batch.failure.get());
 			return true;
 		} finally {
 			OWNER.set(null);
 		}
+	}
+
+	private static void joinHelping(Started started) {
+		if (started.batch == null || started.joined) {
+			return;
+		}
+		started.joined = true;
+		Batch batch = started.batch;
+		try {
+			batch.drain();
+			long until = System.nanoTime() + CALLER_WATCH_NANOS;
+			while (!batch.done() && System.nanoTime() < until) {
+				Thread.onSpinWait();
+			}
+			while (!batch.done()) {
+				LockSupport.park(Workers.class);
+			}
+			rethrow(batch.failure.get());
+		} finally {
+			OWNER.set(null);
+		}
+	}
+
+	/** A bounded wait is taken in slices this long, so the waiting thread notices when it wasn't running. */
+	private static final long SLICE_NANOS = 10_000_000L;
+	/** A slice that took this long means this thread (and most likely every other) was stopped: a suspend, a long GC pause. */
+	static final long STALL_NANOS = 100_000_000L;
+	/** How many times a stall gives the helpers a fresh time-out (not forever: a stuck helper on a machine that keeps stalling). */
+	static final int STALL_EXTENSIONS = 3;
+
+	/**
+	 * Wait until {@code done}, at most {@code timeoutNanos} of time the
+	 * waiting thread was itself running (by {@code clock}): after a system
+	 * suspend or a long pause the helpers get the time-out again, and before
+	 * giving up {@code done} is asked once more. False on a time-out.
+	 */
+	static boolean await(java.util.function.BooleanSupplier done, long timeoutNanos, java.util.function.LongSupplier clock) {
+		long last = clock.getAsLong();
+		long deadline = last + timeoutNanos;
+		int extensions = 0;
+		while (!done.getAsBoolean()) {
+			long now = clock.getAsLong();
+			if (now - last > STALL_NANOS && extensions < STALL_EXTENSIONS) {
+				extensions++;
+				deadline = Math.max(deadline, now + timeoutNanos);
+			}
+			last = now;
+			long left = deadline - now;
+			if (left <= 0) {
+				// The helper may have finished just as this thread came back.
+				return done.getAsBoolean();
+			}
+			LockSupport.parkNanos(Workers.class, Math.min(left, SLICE_NANOS));
+		}
+		return true;
+	}
+
+	/** Whether every job of {@code started} has finished (a helper given up on has come out). */
+	public static boolean finished(Started started) {
+		return started.batch == null || started.batch.done();
 	}
 
 	/** The threads still running jobs of {@code started} (after {@link #join} gave up on it). */

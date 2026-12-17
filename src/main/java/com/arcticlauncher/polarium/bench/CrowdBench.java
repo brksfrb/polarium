@@ -540,7 +540,7 @@ public final class CrowdBench implements ClientModInitializer {
 		String label = System.getProperty("polarium.bench.label", "");
 		String line = String.format(java.util.Locale.ROOT,
 				"%s polarium=%s label=%s skins=" + SKINS + " entities=%d drawn=%d fps_avg=%.1f fps_min=%d fps_max=%d samples=%s%n",
-				java.time.LocalDateTime.now().withNano(0), polarium, label, mc.level.getEntityCount(), com.arcticlauncher.polarium.ParallelExtract.lastDrawn, average, min, max, samples);
+				java.time.LocalDateTime.now().withNano(0), polarium, label, mc.level.getEntityCount(), com.arcticlauncher.polarium.ParallelExtract.lastDrawn(), average, min, max, samples);
 		LOG.info("crowd bench: RESULT {}", line.trim());
 		try {
 			Files.writeString(new File(mc.gameDirectory, "polarium-bench.txt").toPath(), line, StandardCharsets.UTF_8,

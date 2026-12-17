@@ -209,4 +209,72 @@ class ExtractTimeoutTest {
 		assertNull(claims.result(0));
 		assertEquals("one", claims.result(1));
 	}
+
+	/** A suspend or long pause of the waiting thread: the helpers get the time-out again rather than being given up on. */
+	@Test
+	void stallGivesTheHelpersTheTimeoutAgain() {
+		bounded(() -> {
+			java.util.concurrent.atomic.AtomicLong offset = new java.util.concurrent.atomic.AtomicLong();
+			java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+			java.util.function.LongSupplier clock = () -> {
+				if (reads.incrementAndGet() == 2) {
+					// The machine slept for a second right after the wait began.
+					offset.addAndGet(TimeUnit.SECONDS.toNanos(1));
+				}
+				return System.nanoTime() + offset.get();
+			};
+			long start = System.nanoTime();
+			AtomicBoolean done = new AtomicBoolean();
+			Thread helper = new Thread(() -> {
+				try {
+					Thread.sleep(100);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				done.set(true);
+			});
+			helper.start();
+			assertTrue(Workers.await(done::get, TimeUnit.MILLISECONDS.toNanos(200), clock), "not given up on after the sleep");
+			assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(90));
+			helper.join();
+		});
+	}
+
+	@Test
+	void doneIsAskedOnceMoreBeforeGivingUp() {
+		// A clock that moves 50 ms per read (no stall): done turns true only once the deadline has passed.
+		long[] now = {0};
+		java.util.function.LongSupplier clock = () -> now[0] += TimeUnit.MILLISECONDS.toNanos(50);
+		assertTrue(Workers.await(() -> now[0] >= TimeUnit.MILLISECONDS.toNanos(250), TimeUnit.MILLISECONDS.toNanos(200), clock));
+	}
+
+	@Test
+	void stallsDontPutTheTimeOutOffForever() {
+		bounded(() -> {
+			long[] now = {0};
+			// Every read a second later: the thread keeps stalling, the helper never finishes.
+			java.util.function.LongSupplier clock = () -> now[0] += TimeUnit.SECONDS.toNanos(1);
+			assertFalse(Workers.await(() -> false, TimeUnit.MILLISECONDS.toNanos(200), clock));
+		});
+	}
+
+	/** A join with a time-out leaves every job to the helpers: the caller can't be caught in what a helper is stuck in. */
+	@Test
+	void boundedJoinDoesntRunJobsOnTheCaller() {
+		bounded(() -> {
+			Workers.load(10_000);
+			Thread caller = Thread.currentThread();
+			AtomicBoolean ranHere = new AtomicBoolean();
+			List<Runnable> jobs = new ArrayList<>();
+			for (int i = 0; i < 64; i++) {
+				jobs.add(() -> {
+					if (Thread.currentThread() == caller) {
+						ranHere.set(true);
+					}
+				});
+			}
+			assertTrue(Workers.join(Workers.start(jobs), TimeUnit.SECONDS.toNanos(5)));
+			assertFalse(ranHere.get());
+		});
+	}
 }
