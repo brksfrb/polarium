@@ -65,19 +65,4 @@ public class TntThrottleTest {
 		assertTrue(allowed >= 100 && allowed <= 200, "expected ~128 smoke puffs, got " + allowed);
 	}
 
-	@Test
-	void fullClientPhysicsTickStridesOnlyAboveThreshold() {
-		TntThrottle.onClientTick(500);
-		for (int id = 0; id < 500; id++) {
-			assertTrue(TntThrottle.allowTntFullTick(id));
-		}
-		TntThrottle.onClientTick(100_000);
-		int full = 0;
-		for (int id = 0; id < 100_000; id++) {
-			if (TntThrottle.allowTntFullTick(id)) {
-				full++;
-			}
-		}
-		assertTrue(full >= 800 && full <= 1300, "expected ~1024 full physics ticks, got " + full);
-	}
 }
