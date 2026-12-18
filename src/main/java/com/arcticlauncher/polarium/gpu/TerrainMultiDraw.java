@@ -163,7 +163,7 @@ public final class TerrainMultiDraw {
 	private TerrainMultiDraw() {}
 
 	private static boolean checkReady() {
-		if (!ON || disabled || GpuBatches.shaderMod()) {
+		if (!ON || disabled || com.arcticlauncher.polarium.ShaderPacks.paused()) {
 			return false;
 		}
 		if (!capabilityChecked) {

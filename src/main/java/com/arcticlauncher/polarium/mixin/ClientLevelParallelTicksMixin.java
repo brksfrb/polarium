@@ -37,9 +37,14 @@ abstract class ClientLevelParallelTicksMixin {
 		com.arcticlauncher.polarium.CollidableEntities.onAdded(entity);
 	}
 
+	@org.spongepowered.asm.mixin.Unique
+	private int polarium$tntCount;
+
 	@Inject(method = "tickEntities", at = @At("HEAD"))
 	private void polarium$begin(CallbackInfo ci) {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.TICK_ENTITIES);
+		com.arcticlauncher.polarium.TntThrottle.onClientTick(polarium$tntCount);
+		polarium$tntCount = 0;
 		com.arcticlauncher.polarium.CollidableEntities.update(polarium$self().entitiesForRendering());
 		ParallelTicks.begin();
 	}
@@ -63,6 +68,9 @@ abstract class ClientLevelParallelTicksMixin {
 	@WrapOperation(method = "lambda$tickEntities$0",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;guardEntityTick(Ljava/util/function/Consumer;Lnet/minecraft/world/entity/Entity;)V"))
 	private void polarium$setAside(ClientLevel level, java.util.function.Consumer<Entity> tick, Entity entity, Operation<Void> guarded) {
+		if (entity.getClass() == net.minecraft.world.entity.item.PrimedTnt.class) {
+			polarium$tntCount++;
+		}
 		if (!ParallelTicks.collect(entity)) {
 			guarded.call(level, tick, entity);
 		}
