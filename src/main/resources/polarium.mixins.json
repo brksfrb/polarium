@@ -102,7 +102,10 @@
 		"VisGraphFloodFillMixin",
 		"ItemStackRenderStateMixin",
 		"ParticleMoveMixin",
-		"QuadParticleRenderStateMixin"
+		"QuadParticleRenderStateMixin",
+		"ClientPacketListenerExplosionMixin",
+		"PrimedTntSmokeMixin",
+		"LevelRendererChunkCompileMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

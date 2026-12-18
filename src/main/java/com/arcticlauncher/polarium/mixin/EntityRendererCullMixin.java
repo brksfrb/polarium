@@ -71,21 +71,23 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 	private boolean polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
 			float partialTick, Operation<Boolean> original) {
 		if (!POLARIUM$DIRECT_FRUSTUM || frustum.getClass() != Frustum.class) {
-			return original.call(entity, frustum, camX, camY, camZ, partialTick);
+			boolean visible = original.call(entity, frustum, camX, camY, camZ, partialTick);
+			return visible && polarium$allowTnt(entity);
 		}
 	//#else
 	@WrapMethod(method = "shouldRender")
 	private boolean polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
 			Operation<Boolean> original) {
 		if (!POLARIUM$DIRECT_FRUSTUM || frustum.getClass() != Frustum.class) {
-			return original.call(entity, frustum, camX, camY, camZ);
+			boolean visible = original.call(entity, frustum, camX, camY, camZ);
+			return visible && polarium$allowTnt(entity);
 		}
 	//#endif
 		if (!entity.shouldRender(camX, camY, camZ)) {
 			return false;
 		}
 		if (!this.affectedByCulling(entity)) {
-			return true;
+			return polarium$allowTnt(entity);
 		}
 		//#if MC >= 26.4
 		AABB raw = this.getBoundingBoxForCulling(entity, partialTick);
@@ -114,7 +116,7 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 		FrustumAccess access = (FrustumAccess) frustum;
 		int vis = access.polarium$cubeInFrustum(minX, minY, minZ, maxX, maxY, maxZ);
 		if (vis == -2 || vis == -1) {
-			return true;
+			return polarium$allowTnt(entity);
 		}
 		if (entity instanceof Leashable leashable) {
 			Entity holder = leashable.getLeashHolder();
@@ -135,5 +137,14 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 			}
 		}
 		return false;
+	}
+
+	@Unique
+	private static boolean polarium$allowTnt(Entity entity) {
+		if (entity.getClass() == net.minecraft.world.entity.item.PrimedTnt.class) {
+			net.minecraft.world.entity.item.PrimedTnt tnt = (net.minecraft.world.entity.item.PrimedTnt) entity;
+			return com.arcticlauncher.polarium.TntThrottle.allowTntRender(tnt.getX(), tnt.getY(), tnt.getZ(), tnt.getFuse());
+		}
+		return true;
 	}
 }
