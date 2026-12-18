@@ -8,15 +8,34 @@ import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Strides per-tick smoke particles on {@link PrimedTnt} when hundreds or
- * thousands of TNT are active simultaneously (see {@link TntThrottle}).
- * Avoids allocating tens of thousands of immediately-evicted smoke particles
- * (and deferred parallel-tick closures) every tick.
+ * Throttles client-side {@link PrimedTnt#tick} during massive multiplayer TNT
+ * explosions (see {@link TntThrottle}):
+ * <ul>
+ *   <li>When >2,048 primed TNT are active on the client, excess TNT run a
+ *       minimal fuse-only client tick instead of full block collision and
+ *       section-move physics (the server remains authoritative for physics).</li>
+ *   <li>When >128 primed TNT are active, per-tick smoke puffs are strided.</li>
+ * </ul>
  */
 @Mixin(PrimedTnt.class)
 abstract class PrimedTntSmokeMixin {
+	@Inject(method = "tick", at = @At("HEAD"), cancellable = true)
+	private void polarium$lightweightTntTick(CallbackInfo ci) {
+		PrimedTnt self = (PrimedTnt) (Object) this;
+		if (self.level().isClientSide() && !TntThrottle.allowTntFullTick(self.getId())) {
+			int next = self.getFuse() - 1;
+			self.setFuse(next);
+			if (next <= 0) {
+				self.discard();
+			}
+			ci.cancel();
+		}
+	}
+
 	@WrapOperation(method = "tick",
 			at = @At(value = "INVOKE",
 					target = "Lnet/minecraft/world/level/Level;addParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V"))

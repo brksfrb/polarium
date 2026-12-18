@@ -53,6 +53,7 @@ abstract class LevelRendererCrowdMixin {
 	private void polarium$endCrowd(PoseStack poseStack, LevelRenderState levelRenderState, SubmitNodeCollector output, CallbackInfo ci) {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.CROWD_END);
 		Crowd.endSubmits(output);
+		com.arcticlauncher.polarium.gpu.GpuTnt.submitSentinel(output);
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.CROWD_END);
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.SUBMIT_ENTITIES);
 	}
