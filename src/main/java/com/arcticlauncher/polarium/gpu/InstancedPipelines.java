@@ -136,9 +136,28 @@ final class InstancedPipelines {
 					compiled.close();
 				}
 				//#else
+				/** What the compile in flight started from (see TwinCompiles). */
+				private TwinCompiles.Snapshot snapshot;
+
 				@Override
 				public CompletableFuture<Supplier<CompiledRenderPipeline>> start() {
-					return InstancedPipelines.start(pipeline);
+					snapshot = TwinCompiles.begin(pipeline);
+					return TwinCompiles.submit(pipeline, snapshot);
+				}
+
+				@Override
+				public boolean isCurrent() {
+					return snapshot != null && TwinCompiles.current(pipeline, snapshot);
+				}
+
+				@Override
+				public void publish(CompiledRenderPipeline compiled) {
+					TwinCompiles.publish(pipeline, snapshot, compiled);
+				}
+
+				@Override
+				public void discard(CompiledRenderPipeline compiled) {
+					TwinCompiles.discard(snapshot, compiled);
 				}
 				//#endif
 
@@ -149,7 +168,7 @@ final class InstancedPipelines {
 					//#else
 					// 26.2 never closes a CompiledRenderPipeline's flag: a cache clear (resource or shader reload) closes
 					// the program and forgets the pipeline, so "closed" is "no longer in the device's cache".
-					return InstancedPipelines.dropped(pipeline);
+					return !TwinCompiles.cached(pipeline);
 					//#endif
 				}
 			}, e -> LOG.warn("Polarium: the GPU couldn't compile its version of {}; the game draws it its own way from now on",
@@ -561,91 +580,35 @@ final class InstancedPipelines {
 	}
 
 	//#else
-	/**
-	 * 26.2 has no background compile and can't get one safely: linking needs the render thread's GL
-	 * context and the device's pipeline caches are plain maps, so it stays on the render thread, but never in
-	 * the draw path: queued here, one per frame at the start of the frame ({@link #compileQueued}).
-	 */
-	private static final CompileQueue<CompiledRenderPipeline> QUEUE = new CompileQueue<>(1);
-	/** Twins found out of the device's cache (a reload): crowd recipes recorded before are recorded again. */
-	private static volatile int breaks;
-	private static java.lang.reflect.@Nullable Field backendField;
-	private static java.lang.reflect.@Nullable Field cacheField;
-	private static boolean cacheUnreadable;
-
-	private static CompletableFuture<Supplier<CompiledRenderPipeline>> start(RenderPipeline twin) {
-		if (deviceCache() == null) {
-			// Can't tell whether a twin is still in the cache: never draw one.
-			throw new IllegalStateException("can't read the device's pipeline cache");
-		}
-		return QUEUE.submit(() -> {
-			CompiledRenderPipeline compiled = RenderSystem.getDevice().precompilePipeline(twin);
-			return compiled.isValid() ? compiled : null;
-		});
-	}
-
-	/** Runs this frame's queued compile (render thread, before any render pass of the frame opens). */
+	/** Runs this frame's queued non-GL compile and notes a stalled link (render thread, before any render pass of the frame opens). */
 	static void compileQueued() {
-		QUEUE.runNext();
+		TwinCompiles.compileQueued();
 	}
 
-	/** Start of the frame (render thread): notes twins a reload dropped and starts new ones, so nothing stale is replayed. */
+	/** Start of the frame (render thread): notes twins a reload dropped and starts their compiles again, so nothing stale is captured. */
 	static void beginFrame() {
 		advanceAll();
 	}
 
-	/** Changes whenever a compiled twin turned out to be gone from the device's cache (see CrowdRecipe#due). Any thread. */
+	/** Changes each time the game clears its pipeline caches (a reload; see CrowdRecipe#due). Any thread. */
 	static int breaks() {
-		return breaks;
+		return TwinCompiles.breaks();
 	}
 
-	/** The device's pipeline cache, or null if it can't be read (an identity map, read on the render thread only). */
-	private static @Nullable Map<?, ?> deviceCache() {
-		if (cacheUnreadable) {
-			return null;
-		}
-		try {
-			Object device = RenderSystem.getDevice();
-			if (backendField == null) {
-				java.lang.reflect.Field field = com.mojang.blaze3d.systems.GpuDevice.class.getDeclaredField("backend");
-				field.setAccessible(true);
-				backendField = field;
-			}
-			Object backend = backendField.get(device);
-			if (cacheField == null || !cacheField.getDeclaringClass().isInstance(backend)) {
-				java.lang.reflect.Field field = backend.getClass().getDeclaredField("pipelineCache");
-				field.setAccessible(true);
-				cacheField = field;
-			}
-			return (Map<?, ?>) cacheField.get(backend);
-		} catch (ReflectiveOperationException | RuntimeException e) {
-			cacheUnreadable = true;
-			LOG.warn("Polarium: can't read the game's pipeline cache; instanced entities stay off", e);
-			return null;
-		}
-	}
-
-	/** Whether the device no longer holds this twin's pipeline (render thread). */
-	private static boolean dropped(RenderPipeline twin) {
-		Map<?, ?> cache = deviceCache();
-		boolean gone = cache == null || !cache.containsKey(twin);
-		if (gone) {
-			breaks++;
-		}
-		return gone;
+	/** The game cleared its pipeline caches (GpuDevice.clearPipelineCache): crowd recipes are recorded again. */
+	static void cacheCleared() {
+		TwinCompiles.cleared();
 	}
 
 	/**
-	 * Whether {@code setPipeline(twin)} is safe right now: compiled, and still in the device's cache, so
-	 * the game won't compile it in the render pass (a link there froze the game for good, ARC-J78ZF3).
-	 * Render thread; never compiles. A batch that's not drawable is skipped: captured entities only reach
-	 * a batch once their twin was drawable (see {@link #usable}), and the sweep at the start of every frame
-	 * ({@link #beginFrame}) takes a reload's dropped twins out of that and recording again, so this only
-	 * ever catches a cache cleared in the middle of a frame.
+	 * Whether {@code setPipeline(twin)} is safe right now: compiled and still in the device's cache, so the
+	 * game won't compile it in the render pass (a link there froze the game for good, ARC-J78ZF3).
+	 * Never starts or advances a compile and never allocates: it only looks. Any batch that isn't drawable
+	 * is skipped (and logged by the caller).
 	 */
 	static boolean drawable(RenderPipeline twin) {
 		Twin entry = BY_PIPELINE.get(twin);
-		return entry != null && !entry.broken() && entry.compile.advance() != null;
+		return entry != null && entry.compile.ready() != null && TwinCompiles.cached(twin);
 	}
 	//#endif
 

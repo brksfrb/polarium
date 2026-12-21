@@ -874,6 +874,7 @@ public final class GpuText implements GpuFeature {
 				}
 				// Never let setPipeline compile a twin the device dropped (see GpuBatches.drawAll); readiness gates capture.
 				if (!InstancedPipelines.drawable(batch.pipeline)) {
+					GpuBatches.noteSkipped("text");
 					continue;
 				}
 				PreparedRenderType type = batch.prepared;

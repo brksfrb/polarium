@@ -564,6 +564,11 @@ public final class TerrainMultiDraw {
 				if (bc == 0) {
 					continue;
 				}
+				// Never let setPipeline compile the twin if the game's cache lost it since prepare() (26.2): skip the layer.
+				if (!InstancedPipelines.drawable(TWIN_PIPELINES[li])) {
+					GpuBatches.noteSkipped("terrain layer " + layer);
+					continue;
+				}
 				pass.setPipeline(TWIN_PIPELINES[li]);
 				ArrayList<Batch> batches = LAYER_BATCHES[li];
 				for (int bi = 0; bi < bc; bi++) {
