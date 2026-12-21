@@ -83,7 +83,7 @@ Polarium looks at what other mods change before taking anything over:
   game's way; the rest of the player still goes the GPU path.
 
 Turn things off with JVM arguments if something looks wrong:
-`-Dpolarium.off=true` (everything), `-Dpolarium.parallelTicks=false`,
+`-Dpolarium.off=true` (everything), `-Dpolarium.parallelTicks=false`, `-Dpolarium.asyncLogger=false`,
 `-Dpolarium.parallelExtract=false`, `-Dpolarium.lightStates=false`,
 `-Dpolarium.zipIndex=false`, `-Dpolarium.crowd=false`, `-Dpolarium.blocks=false`, `-Dpolarium.skeleton=false`,
 `-Dpolarium.helpers=N` (helper threads; default two thirds of your CPU's
