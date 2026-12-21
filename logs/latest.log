@@ -1,0 +1,60 @@
+[02:47:02] [junit-timeout-thread-1/WARN]: Polarium: testing entity visibility on helper threads took over 200 ms (a helper is stuck, most likely in another mod's code); the frame was finished on the render thread and entity render states are made there from now on (crash 1061). Until that helper comes back, every entity drawn by StuckRenderer is hidden; if it never comes back they stay hidden for the rest of the session: restart the game to see them again.
+  stuck on entity java.lang.String, renderer com.arcticlauncher.polarium.EntityStatesTest$StuckRenderer
+  thread "Polarium Worker" WAITING
+    at java.base/jdk.internal.misc.Unsafe.park(Native Method)
+    at java.base/java.util.concurrent.locks.LockSupport.park(LockSupport.java:223)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquire(AbstractQueuedSynchronizer.java:790)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1139)
+    at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+    at com.arcticlauncher.polarium.EntityStatesTest.lambda$visibleThenExtract$0(EntityStatesTest.java:238)
+    at com.arcticlauncher.polarium.EntityStates.lambda$visible$0(EntityStates.java:233)
+    at com.arcticlauncher.polarium.Workers$Batch.drain(Workers.java:111)
+    at com.arcticlauncher.polarium.Workers$Helper.run(Workers.java:151)
+[02:47:02] [junit-timeout-thread-2/ERROR]: Polarium: making entity render states on several threads failed; back to one thread from now on
+java.lang.IllegalStateException: boom
+	at com.arcticlauncher.polarium.EntityStatesTest.lambda$failedFrameIsRedoneAndKeepsNothing$2(EntityStatesTest.java:202)
+	at com.arcticlauncher.polarium.EntityStates.lambda$extractLevel$0(EntityStates.java:408)
+	at com.arcticlauncher.polarium.Workers$Batch.drain(Workers.java:111)
+	at com.arcticlauncher.polarium.Workers$Helper.run(Workers.java:151)
+[02:47:02] [junit-timeout-thread-3/WARN]: Polarium: making entity render states on helper threads took over 200 ms (a helper is stuck, most likely in another mod's code); the frame was finished on the render thread and entity render states are made there from now on (crash 1061). Until that helper comes back, every entity drawn by StuckRenderer is hidden; if it never comes back they stay hidden for the rest of the session: restart the game to see them again.
+  stuck on entity java.lang.String, renderer com.arcticlauncher.polarium.EntityStatesTest$StuckRenderer
+  thread "Polarium Worker" WAITING
+    at java.base/jdk.internal.misc.Unsafe.park(Native Method)
+    at java.base/java.util.concurrent.locks.LockSupport.park(LockSupport.java:223)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquire(AbstractQueuedSynchronizer.java:790)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1139)
+    at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+    at com.arcticlauncher.polarium.EntityStatesTest$Maker.make(EntityStatesTest.java:96)
+    at com.arcticlauncher.polarium.EntityStatesTest$Maker.make(EntityStatesTest.java:75)
+    at com.arcticlauncher.polarium.EntityStates.lambda$extract$0(EntityStates.java:312)
+    at com.arcticlauncher.polarium.Workers$Batch.drain(Workers.java:111)
+    at com.arcticlauncher.polarium.Workers$Helper.run(Workers.java:151)
+[02:47:02] [junit-timeout-thread-5/WARN]: Polarium: making entity render states on helper threads took over 200 ms (a helper is stuck, most likely in another mod's code); the frame was finished on the render thread and entity render states are made there from now on (crash 1061). Until that helper comes back, every entity drawn by StuckRenderer is hidden; if it never comes back they stay hidden for the rest of the session: restart the game to see them again.
+  stuck on entity java.lang.String, renderer com.arcticlauncher.polarium.EntityStatesTest$StuckRenderer
+  thread "Polarium Worker" WAITING
+    at java.base/jdk.internal.misc.Unsafe.park(Native Method)
+    at java.base/java.util.concurrent.locks.LockSupport.park(LockSupport.java:223)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquire(AbstractQueuedSynchronizer.java:790)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1139)
+    at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+    at com.arcticlauncher.polarium.EntityStatesTest$Maker.make(EntityStatesTest.java:96)
+    at com.arcticlauncher.polarium.EntityStatesTest$Maker.make(EntityStatesTest.java:75)
+    at com.arcticlauncher.polarium.EntityStates.lambda$extractLevel$0(EntityStates.java:408)
+    at com.arcticlauncher.polarium.Workers$Batch.drain(Workers.java:111)
+    at com.arcticlauncher.polarium.Workers$Helper.run(Workers.java:151)
+[02:47:02] [junit-timeout-thread-6/ERROR]: Polarium: making entity render states on several threads failed; back to one thread from now on
+java.lang.IllegalStateException: boom
+	at com.arcticlauncher.polarium.ExtractTimeoutTest.lambda$failure$0(ExtractTimeoutTest.java:190)
+	at com.arcticlauncher.polarium.Workers$Batch.drain(Workers.java:111)
+	at com.arcticlauncher.polarium.Workers$Helper.run(Workers.java:151)
+[02:47:02] [junit-timeout-thread-10/WARN]: Polarium: making entity render states on helper threads took over 200 ms (a helper is stuck, most likely in another mod's code); the frame was finished on the render thread and entity render states are made there from now on (crash 1061). Until that helper comes back, every entity drawn by StuckRenderer is hidden; if it never comes back they stay hidden for the rest of the session: restart the game to see them again.
+  stuck on entity Stuck, renderer StuckRenderer
+  thread "Polarium Worker" WAITING
+    at java.base/jdk.internal.misc.Unsafe.park(Native Method)
+    at java.base/java.util.concurrent.locks.LockSupport.park(LockSupport.java:223)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquire(AbstractQueuedSynchronizer.java:790)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1139)
+    at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+    at com.arcticlauncher.polarium.ExtractTimeoutTest.lambda$jobs$0(ExtractTimeoutTest.java:44)
+    at com.arcticlauncher.polarium.Workers$Batch.drain(Workers.java:111)
+    at com.arcticlauncher.polarium.Workers$Helper.run(Workers.java:151)
