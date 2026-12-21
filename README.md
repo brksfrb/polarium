@@ -93,7 +93,7 @@ Polarium looks at what other mods change before taking anything over:
   Cull Leaves, MoreCulling and similar).
 
 Turn things off with JVM arguments if something looks wrong:
-`-Dpolarium.off=true` (everything), `-Dpolarium.parallelTicks=false`,
+`-Dpolarium.off=true` (everything), `-Dpolarium.parallelTicks=false`, `-Dpolarium.asyncLogger=false`,
 `-Dpolarium.parallelExtract=false`, `-Dpolarium.lightStates=false`,
 `-Dpolarium.zipIndex=false`, `-Dpolarium.crowd=false`, `-Dpolarium.blocks=false`, `-Dpolarium.skeleton=false`,
 `-Dpolarium.smartLeaves=false` (leaf culling), `-Dpolarium.leafCullingDepth=N`

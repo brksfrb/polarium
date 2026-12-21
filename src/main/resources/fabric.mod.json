@@ -14,6 +14,7 @@
 	"icon": "assets/polarium/icon.png",
 	"environment": "*",
 	"entrypoints": {
+		"preLaunch": ["com.arcticlauncher.polarium.log.AsyncLoggerPreLaunch"],
 		"client": ["com.arcticlauncher.polarium.bench.CrowdBench", "com.arcticlauncher.polarium.bench.TerrainBench", "com.arcticlauncher.polarium.bench.MapBench"]
 	},
 	"mixins": ["polarium.mixins.json"],

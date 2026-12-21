@@ -112,7 +112,7 @@ sourceSets {
 	main {
 		java.srcDirs = [preprocessedJava, '../shared/src/main/java']
 		if (packOnly) {
-			java.include('**/IndexedPackZip.java', '**/ZipResourcePackMixin.java')
+			java.include('**/IndexedPackZip.java', '**/ZipResourcePackMixin.java', '**/polarium/log/*.java')
 		}
 	}
 }
@@ -155,7 +155,7 @@ processResources {
 			config.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mixins)), 'UTF-8')
 			def manifest = new File(destinationDir, 'fabric.mod.json')
 			def mod = slurper.parse(manifest)
-			mod.remove('entrypoints')
+			mod.entrypoints = [preLaunch: mod.entrypoints.preLaunch]
 			mod.remove('accessWidener')
 			mod.description = 'Faster resource pack ZIP loading.'
 			manifest.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mod)), 'UTF-8')
