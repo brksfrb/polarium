@@ -81,11 +81,24 @@ Polarium looks at what other mods change before taking anything over:
   arms and legs.
 - Mod layers on players (capes, 3D skin layers) are drawn by the game, the
   game's way; the rest of the player still goes the GPU path.
+- Smart leaf culling (Fancy and Fabulous leaves; Minecraft 26.1.2 to 26.4):
+  the game draws every face between two leaf blocks, which is a lot of
+  hidden geometry in jungles and mangroves. Polarium skips a leaf's face
+  towards another leaf when that leaf and the blocks behind it, up to the
+  leaf depth, are all leaves or opaque full cubes, so the outer layers keep
+  their faces and trees don't go flat. It never touches faces towards air or
+  other blocks, and Fast leaves are unchanged. It is left off, and logged,
+  with Sodium or Iris (they build the terrain meshes themselves and keep
+  their own leaf faces) and with another leaf-culling mod (Cull Less Leaves,
+  Cull Leaves, MoreCulling and similar).
 
 Turn things off with JVM arguments if something looks wrong:
 `-Dpolarium.off=true` (everything), `-Dpolarium.parallelTicks=false`, `-Dpolarium.asyncLogger=false`,
 `-Dpolarium.parallelExtract=false`, `-Dpolarium.lightStates=false`,
 `-Dpolarium.zipIndex=false`, `-Dpolarium.crowd=false`, `-Dpolarium.blocks=false`, `-Dpolarium.skeleton=false`,
+`-Dpolarium.smartLeaves=false` (leaf culling), `-Dpolarium.leafCullingDepth=N`
+(1 to 4, default 2: how many outer layers of leaves keep their faces; 1 is
+Fast leaves' look, any other value is clamped to that range),
 `-Dpolarium.helpers=N` (helper threads; default two thirds of your CPU's
 threads, up to 16). `-Dpolarium.debugTimeline=true` logs where each frame's
 time goes.
