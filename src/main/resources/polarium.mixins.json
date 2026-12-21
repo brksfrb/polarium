@@ -102,7 +102,8 @@
 		"VisGraphFloodFillMixin",
 		"ItemStackRenderStateMixin",
 		"ParticleMoveMixin",
-		"QuadParticleRenderStateMixin"
+		"QuadParticleRenderStateMixin",
+		"LeafCullingMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
