@@ -43,7 +43,10 @@ class BackgroundLogTest {
 	static class Recorder extends AbstractAppender {
 		final List<String> lines = Collections.synchronizedList(new ArrayList<String>());
 		volatile CountDownLatch gate;
+		/** Counted down when an append reaches the gate, i.e. the thread is now stuck inside the appender. */
+		final CountDownLatch entered = new CountDownLatch(1);
 		volatile Runnable onAppend;
+		volatile LogEvent last;
 
 		@SuppressWarnings("deprecation")
 		Recorder(String name) {
@@ -54,12 +57,14 @@ class BackgroundLogTest {
 		public void append(LogEvent event) {
 			CountDownLatch g = gate;
 			if (g != null) {
+				entered.countDown();
 				try {
 					g.await(10, TimeUnit.SECONDS);
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
 			}
+			last = event;
 			lines.add(event.getLevel() + ":" + event.getMessage().getFormattedMessage() + "@" + Thread.currentThread().getName());
 			Runnable r = onAppend;
 			if (r != null) {
@@ -209,10 +214,9 @@ class BackgroundLogTest {
 		}
 		// Writer is stuck inside the first append; release it just after the error call starts waiting on the lock.
 		Thread releaser = new Thread(() -> {
-			try {
-				Thread.sleep(100);
-			} catch (InterruptedException ignored) {
-				// fine
+			// Release the writer only once the ERROR call is really queued on the lock behind it.
+			while (!handle.hasWaitingWriters()) {
+				Thread.onSpinWait();
 			}
 			gate.countDown();
 		});
@@ -268,8 +272,7 @@ class BackgroundLogTest {
 		assertNull(AsyncLogCore.install(ctx, 256, false));
 		assertSame(wrapped, root.getAppenders().get("Recorder"));
 		log.info("once");
-		await(recorder, 1);
-		Thread.sleep(50);
+		handle.close(); // drains: nothing may have been written twice
 		assertEquals(1, recorder.lines.size());
 	}
 
@@ -404,12 +407,28 @@ class BackgroundLogTest {
 		assertEquals(List.of("WARN:shown", "WARN:shown2"), recorder.messages());
 	}
 
+	/** Runs the body on its own thread; the caller waits for it to finish with the appender still stuck. */
+	private static void assertFinishesWhileStuck(Runnable body) throws Exception {
+		CountDownLatch done = new CountDownLatch(1);
+		Thread t = new Thread(() -> {
+			body.run();
+			done.countDown();
+		}, "producer");
+		t.setDaemon(true);
+		t.start();
+		// Not a speed assertion: the appender is gated shut, so this only completes if the caller never waits for it.
+		assertTrue(done.await(60, TimeUnit.SECONDS), "caller blocked behind a stuck appender");
+		t.join();
+	}
+
 	@Test
 	void queueFullNeverBlocksAndNeverDropsErrors() throws Exception {
 		install(16);
 		CountDownLatch gate = new CountDownLatch(1);
 		recorder.gate = gate; // the writer is stuck in the first append; the queue fills
-		assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+		log.info("first");
+		assertTrue(recorder.entered.await(10, TimeUnit.SECONDS));
+		assertFinishesWhileStuck(() -> {
 			for (int i = 0; i < 5000; i++) {
 				log.debug("spam " + i);
 				log.trace("spam " + i);
@@ -417,30 +436,83 @@ class BackgroundLogTest {
 			}
 		});
 		assertTrue(handle.dropped() > 0);
-		assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
-			// An ERROR waits for the lock like any sync write, so let the appender go first.
-			gate.countDown();
-			log.error("still-here");
-		});
+		// An ERROR waits for the lock like any sync write, so let the appender go first.
+		gate.countDown();
+		log.error("still-here");
 		assertEquals("ERROR:still-here", recorder.messages().get(recorder.lines.size() - 1));
 		handle.close();
 	}
 
 	@Test
-	void infoFallsBackToSynchronousWriteWhenTheQueueIsFullAndTheWriterIsIdle() throws Exception {
+	void fullQueueDropsInsteadOfWritingOnTheCallerThreadWhicheverThreadWinsTheLock() throws Exception {
 		install(16);
-		// Fill the queue faster than a gated writer: the writer holds the lock, so the fallback skips rather than stalls.
 		CountDownLatch gate = new CountDownLatch(1);
 		recorder.gate = gate;
-		long start = System.nanoTime();
-		for (int i = 0; i < 100; i++) {
-			log.info("fill " + i);
-		}
-		assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start) < 2, "caller never stalled behind a stuck appender");
+		// Deliberately no wait for the writer: whether it or the caller reaches the lock first must not matter.
+		assertFinishesWhileStuck(() -> {
+			for (int i = 0; i < 100; i++) {
+				log.info("fill " + i);
+			}
+		});
 		gate.countDown();
 		handle.close();
 		assertTrue(recorder.lines.size() >= 16, "delivered " + recorder.lines.size());
 		assertEquals(100, recorder.lines.size() + handle.dropped(), "every line is either written or counted as dropped");
+		assertTrue(recorder.lines.stream().noneMatch(l -> l.endsWith("@producer")), "the caller never wrote a queued line itself");
+	}
+
+	@Test
+	void closeGivesUpOnAStuckAppenderInsteadOfHanging() throws Exception {
+		install(64);
+		handle.closeWaitNanos = TimeUnit.MILLISECONDS.toNanos(50);
+		CountDownLatch gate = new CountDownLatch(1);
+		recorder.gate = gate;
+		log.info("stuck");
+		assertTrue(recorder.entered.await(10, TimeUnit.SECONDS));
+		log.info("queued");
+		handle.close(); // writer holds the lock inside the gated append: close must return anyway
+		assertTrue(handle.isClosed());
+		assertSame(recorder, root.getAppenders().get("Recorder"));
+		gate.countDown();
+	}
+
+	@Test
+	void aLeftOverInterruptFlagDoesNotMakeTheWriterSpin() throws Exception {
+		install(64);
+		recorder.onAppend = () -> {
+			if (Thread.currentThread().getName().equals("Polarium-AsyncLogger")) {
+				Thread.currentThread().interrupt(); // a misbehaving appender
+			}
+		};
+		log.info("one");
+		await(recorder, 1);
+		recorder.onAppend = null;
+		Thread writer = null;
+		for (Thread t : Thread.getAllStackTraces().keySet()) {
+			if (t.getName().equals("Polarium-AsyncLogger") && t.isAlive()) {
+				writer = t;
+			}
+		}
+		assertNotNull(writer);
+		long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (writer.isInterrupted() && System.nanoTime() < end) {
+			Thread.sleep(2);
+		}
+		assertFalse(writer.isInterrupted(), "the writer clears a stray interrupt");
+		log.info("two");
+		await(recorder, 2);
+	}
+
+	@Test
+	void linesLoggedThroughAStaleWrapperAfterCloseAreStillWrittenInOrder() throws Exception {
+		install(64);
+		Appender stale = root.getAppenders().get("Recorder");
+		assertTrue(AsyncLogCore.isOurs(stale));
+		log.info("seed");
+		await(recorder, 1);
+		handle.close();
+		stale.append(recorder.last);
+		assertEquals(List.of("INFO:seed", "INFO:seed"), recorder.messages());
 	}
 
 	@Test
@@ -463,7 +535,6 @@ class BackgroundLogTest {
 		assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
 			log.info("outer");
 			log.error("outer-error");
-			Thread.sleep(200);
 			handle.close();
 		});
 		assertTrue(recorder.messages().contains("INFO:outer"));

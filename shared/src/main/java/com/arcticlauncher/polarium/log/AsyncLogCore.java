@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
@@ -34,13 +35,22 @@ import org.apache.logging.log4j.core.filter.Filterable;
  * (on its own thread), then itself, and only then returns. The background thread takes the same lock per
  * event, so nothing can overtake anything, and when an error call returns, the error and all earlier
  * lines are in the appenders.
+ *
+ * <p>Never blocks the caller: INFO/WARN/DEBUG/TRACE only copy the event and offer it to the queue; if the queue is
+ * full the line is dropped (and counted), never written on the caller thread. Only synchronous events (ERROR,
+ * FATAL, Throwable) wait for the lock, i.e. for an appender that is busy right now.
+ *
+ * <p>Known limits: the one global lock is held across foreign appenders, so an appender that needs a monitor
+ * which a logging thread holds while it logs could deadlock (the same hazard as any synchronous appender, but
+ * here it spans all appenders). Appenders added to a logger after install stay synchronous, and a full
+ * configuration reload replaces the wrapped appenders (synchronous again). Async events lose the
+ * ignoreExceptions=false failover (exceptions are counted, not rethrown to a caller that has long returned).
  */
 final class AsyncLogCore {
 	static final String QUEUE_PROPERTY = "polarium.asyncLogger.queueSize";
 	static final int DEFAULT_CAPACITY = 4096;
 	/** Level.intLevel(): lower is more severe. The numbers differ by version (2.0-beta9: 1..6, later 100..600), so ask the Levels. */
 	private static final int ERROR_INT = Level.ERROR.intLevel();
-	private static final int DEBUG_INT = Level.DEBUG.intLevel();
 	private static final int MAX_NESTING = 8;
 
 	/** LogEvent.toImmutable() exists from Log4j 2.8; older events are not reused, so they need no copy. */
@@ -261,6 +271,8 @@ final class AsyncLogCore {
 		private volatile boolean parked;
 		private Thread writer;
 		private Thread hook;
+		/** How long close() and appender stop wait for a stuck writer / appender before giving up on the drain. */
+		volatile long closeWaitNanos = TimeUnit.SECONDS.toNanos(2);
 		// Guarded by lock: the appender being written right now and the nesting depth (re-entrancy).
 		private Wrapper current;
 		private int depth;
@@ -326,7 +338,7 @@ final class AsyncLogCore {
 		void submit(Wrapper target, LogEvent event) throws Throwable {
 			Thread w = writer;
 			if (closed || w == null || !w.isAlive()) {
-				target.deliver(event); // not running: plain synchronous logging
+				writeSync(target, event); // not running: synchronous, but still ordered behind whatever is being drained
 				return;
 			}
 			if (isSynchronous(event)) {
@@ -350,21 +362,11 @@ final class AsyncLogCore {
 			queueFull(entry);
 		}
 
-		/** Queue full under log spam: never wait for room. DEBUG/TRACE are dropped; others go out directly if the lock is free. */
-		private void queueFull(Entry entry) throws Throwable {
-			if (entry.event.getLevel().intLevel() >= DEBUG_INT || lock.isHeldByCurrentThread()) {
-				dropped.incrementAndGet();
-				return;
-			}
-			if (lock.tryLock()) {
-				try {
-					drainLocked();
-					deliverLocked(entry.target, entry.event);
-				} finally {
-					lock.unlock();
-				}
-			} else {
-				dropped.incrementAndGet(); // the writer is mid-write and the queue is full: skip, never stall the caller
+		/** Queue full under log spam: never wait for room and never write on the caller thread. The line is dropped and counted. */
+		private void queueFull(Entry entry) {
+			dropped.incrementAndGet();
+			if (parked) {
+				LockSupport.unpark(writer);
 			}
 		}
 
@@ -416,14 +418,27 @@ final class AsyncLogCore {
 			}
 		}
 
-		/** Writes everything queued so far. For tests, appender stop and shutdown. */
-		void flush() {
-			lock.lock();
+		/** Writes everything queued so far. For appender stop and shutdown; gives up if an appender is stuck. */
+		boolean flush() {
+			try {
+				if (!lock.tryLock(closeWaitNanos, TimeUnit.NANOSECONDS)) {
+					return false; // an appender is stuck: never hang the JVM exit / config stop on it
+				}
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
 			try {
 				drainLocked();
 			} finally {
 				lock.unlock();
 			}
+			return true;
+		}
+
+		/** The number of threads waiting for the lock (a synchronous event behind a busy appender). */
+		boolean hasWaitingWriters() {
+			return lock.hasQueuedThreads();
 		}
 
 		private void writerLoop() {
@@ -445,6 +460,8 @@ final class AsyncLogCore {
 					} finally {
 						lock.unlock();
 					}
+					// An appender may leave the interrupt flag set; it would make every parkNanos return at once.
+					Thread.interrupted();
 				}
 				if (!did) {
 					parked = true;
@@ -452,6 +469,7 @@ final class AsyncLogCore {
 						LockSupport.parkNanos(this, 100000000L); // woken early by the next event
 					}
 					parked = false;
+					Thread.interrupted(); // a stray interrupt only ends one park; clear it so the next one waits again
 				}
 			}
 		}
@@ -488,7 +506,7 @@ final class AsyncLogCore {
 			if (w != null && w != Thread.currentThread()) {
 				LockSupport.unpark(w);
 				try {
-					w.join(2000);
+					TimeUnit.NANOSECONDS.timedJoin(w, closeWaitNanos);
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
