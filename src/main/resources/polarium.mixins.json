@@ -92,6 +92,7 @@
 		"CompiledSectionMeshMixin",
 		"UberGpuBufferMixin",
 		"GlProgramUniformCacheMixin",
+		"GpuDeviceClearMixin",
 		"BlockModelLighterMixin",
 		"BiomeColorCacheMixin",
 		"ColormapInvalidateMixin",

@@ -27,6 +27,9 @@ abstract class FeatureRenderDispatcherMixin {
 	private void polarium$prepareStarts(FeatureFrameContext context, SubmitNodeStorage storage,
 			CallbackInfoReturnable<FeatureRenderDispatcher.PreparedFrame> cir) {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.PREPARE_FRAME);
+		//#if MC < 26.3
+		com.arcticlauncher.polarium.gpu.GpuBatches.beginFrame();
+		//#endif
 	}
 
 	@Inject(method = "prepareFrameWithContext", at = @At("RETURN"))
@@ -39,6 +42,8 @@ abstract class FeatureRenderDispatcherMixin {
 				holder.polarium$batches().prepareDraws();
 			}
 		}
+		//#else
+		com.arcticlauncher.polarium.gpu.GpuBatches.compileQueued();
 		//#endif
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.PREPARE_FRAME);
 	}

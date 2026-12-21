@@ -121,7 +121,7 @@ final class CrowdRecipe {
 		this.lastSeen = frame;
 	}
 
-	//#if MC >= 26.4
+	//#if MC != 26.3
 	/** {@link InstancedPipelines#breaks} when it was recorded (see {@link #due}). */
 	private final int twinBreaks = InstancedPipelines.breaks();
 	//#endif
@@ -138,7 +138,7 @@ final class CrowdRecipe {
 	 * queued on a twin the game took back (drawn by nobody until the refresh).
 	 */
 	boolean due(AvatarRenderState state, long frame) {
-		//#if MC >= 26.4
+		//#if MC != 26.3
 		if (twinBreaks != InstancedPipelines.breaks()) {
 			return true;
 		}

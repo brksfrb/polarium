@@ -634,6 +634,13 @@ public final class GpuBatches implements GpuFeature {
 		try {
 			for (Batch batch : batches) {
 				PreparedRenderType type = batch.prepared;
+				// setPipeline compiles and links a twin the device doesn't hold, on this thread, inside the pass (ARC-J78ZF3: a
+				// 26 s freeze). Entities are only captured once their twin is ready and cached, and every frame starts by
+				// dropping the ones a reload cleared, so this only skips a batch if the cache was cleared in mid-frame.
+				if (!InstancedPipelines.drawable(batch.pipeline)) {
+					noteSkipped(batch.mesh);
+					continue;
+				}
 				if (pass == null || type.outputTarget() != passTarget || !sameScissor(type.scissorState(), passScissor)) {
 					if (pass != null) {
 						pass.close();
@@ -672,6 +679,38 @@ public final class GpuBatches implements GpuFeature {
 				pass.close();
 			}
 		}
+	}
+
+	private static int skipped;
+
+	/**
+	 * A batch (of {@code what}) that wasn't drawn this frame because its twin isn't compiled and cached (26.2): the game
+	 * doesn't draw it instead, so it is missing for the frame. Logged the first time and then every 1000th, never per frame.
+	 */
+	static void noteSkipped(Object what) {
+		if (skipped++ % 1000 == 0) {
+			org.slf4j.LoggerFactory.getLogger("Polarium").warn(
+					"Polarium: skipped a batch of {} (skip #{}): its instanced pipeline was not compiled and cached (the game's pipeline cache "
+							+ "was cleared after it was captured); it compiles again off the render thread and draws once ready", what, skipped);
+		}
+	}
+
+	/** The game cleared its pipeline caches (26.2 only; GpuDeviceClearMixin): compiled twins are gone, crowds are recorded again. */
+	public static void pipelineCacheCleared() {
+		InstancedPipelines.cacheCleared();
+	}
+
+	/**
+	 * Start of every frame (render thread, before anything is captured or any pass opens), 26.2 only: twins the
+	 * game's pipeline cache dropped (reload) are noted and compiled again, so nothing captured this frame uses one.
+	 */
+	public static void beginFrame() {
+		InstancedPipelines.beginFrame();
+	}
+
+	/** Once the frame's submits are prepared and before any pass opens (26.2 only): this frame's one queued twin link. */
+	public static void compileQueued() {
+		InstancedPipelines.compileQueued();
 	}
 
 	private static RenderPass openPass(PreparedRenderType type, GpuBuffer instances) {
