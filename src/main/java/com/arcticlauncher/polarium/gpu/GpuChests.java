@@ -9,7 +9,9 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.Arrays;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.List;
+import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.object.chest.ChestModel;
 import net.minecraft.client.renderer.MultiblockChestResources;
@@ -145,6 +147,50 @@ public final class GpuChests {
 	private static final int[] TYPE_COUNTS = new int[3];
 	private static int count;
 
+	// Retained per-section chest cache for Sodium (keyed by Sodium's stable RenderRegion BlockEntity[] array).
+	private static final WeakHashMap<BlockEntity[], SectionChests> SECTION_CACHE = new WeakHashMap<>();
+	private static @Nullable Level lastLevel;
+	private static @Nullable Long2ObjectMap<?> breakProgressMap;
+	private static SectionChests[] visibleSections = new SectionChests[128];
+	private static byte[] visibleSectionVis = new byte[128];
+	private static int visibleSectionCount;
+
+	private static final class SectionChests {
+		final BlockEntity[] chests;
+		final @Nullable BlockEntity[] partners;
+		final int[] bx;
+		final int[] by;
+		final int[] bz;
+		final byte[] meta;
+		final int[] lights;
+		final int[] lightTicks;
+		final BlockEntity @Nullable [] others;
+		final int chestCount;
+		final double minX, minY, minZ, maxX, maxY, maxZ;
+
+		SectionChests(BlockEntity[] chests, @Nullable BlockEntity[] partners, int[] bx, int[] by, int[] bz,
+				byte[] meta, BlockEntity @Nullable [] others, int chestCount,
+				double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+			this.chests = chests;
+			this.partners = partners;
+			this.bx = bx;
+			this.by = by;
+			this.bz = bz;
+			this.meta = meta;
+			this.lights = new int[chestCount];
+			Arrays.fill(this.lights, -1);
+			this.lightTicks = new int[chestCount];
+			this.others = others;
+			this.chestCount = chestCount;
+			this.minX = minX;
+			this.minY = minY;
+			this.minZ = minZ;
+			this.maxX = maxX;
+			this.maxY = maxY;
+			this.maxZ = maxZ;
+		}
+	}
+
 	private GpuChests() {}
 
 	/** Called at the start of LevelExtractor.extractVisibleEntities with the exact live camera position and frustum. */
@@ -154,6 +200,7 @@ public final class GpuChests {
 		camZ = cz;
 		frameFrustum = frustum != null && frustum.getClass() == Frustum.class ? (FrustumAccess) frustum : null;
 		count = 0;
+		visibleSectionCount = 0;
 		TYPE_COUNTS[0] = 0;
 		TYPE_COUNTS[1] = 0;
 		TYPE_COUNTS[2] = 0;
@@ -163,6 +210,11 @@ public final class GpuChests {
 		lastSecZ = Integer.MIN_VALUE;
 		lastSecVis = 3;
 		Minecraft mc = Minecraft.getInstance();
+		if (mc.level != lastLevel) {
+			SECTION_CACHE.clear();
+			ActiveChestLids.clear();
+			lastLevel = mc.level;
+		}
 		clientTick = mc.level != null ? (int) mc.level.getGameTime() : 0;
 		active = ON && !GpuBatches.disabled() && !GpuBatches.modelMod();
 		framePipelineReady = active && renderType != null
@@ -350,9 +402,257 @@ public final class GpuChests {
 		return true;
 	}
 
+	public static void setBreakProgressMap(@Nullable Long2ObjectMap<?> map) {
+		breakProgressMap = map;
+	}
+
+	/**
+	 * Section-level fast path called from {@code SodiumBlockEntityMixin}.
+	 * Takes all closed vanilla chests in a {@code 16x16x16} section in O(1) and
+	 * returns {@code null} (or only non-chest block entities) so Sodium skips its
+	 * per-chest loop entirely.
+	 */
+	public static BlockEntity @Nullable [] takeSodiumSection(BlockEntity @Nullable [] raw) {
+		if (raw == null || raw.length == 0 || !framePipelineReady) {
+			return raw;
+		}
+		SectionChests sc = SECTION_CACHE.get(raw);
+		if (sc == null) {
+			sc = compileSection(raw);
+			SECTION_CACHE.put(raw, sc);
+		}
+		if (sc.chestCount == 0) {
+			return raw;
+		}
+
+		// Section AABB distance test against 64-block render distance.
+		double cdx = camX < sc.minX ? sc.minX - camX : (camX > sc.maxX ? camX - sc.maxX : 0.0);
+		double cdy = camY < sc.minY ? sc.minY - camY : (camY > sc.maxY ? camY - sc.maxY : 0.0);
+		double cdz = camZ < sc.minZ ? sc.minZ - camZ : (camZ > sc.maxZ ? camZ - sc.maxZ : 0.0);
+		if (cdx * cdx + cdy * cdy + cdz * cdz >= VIEW_DIST_SQ) {
+			return sc.others;
+		}
+
+		// Section AABB frustum test.
+		FrustumAccess frustum = frameFrustum;
+		int fvis = frustum != null ? frustum.polarium$cubeInFrustum(sc.minX, sc.minY, sc.minZ, sc.maxX, sc.maxY, sc.maxZ) : -2;
+		if (fvis != -2 && fvis != -1) {
+			return sc.others;
+		}
+
+		// If any chest is open/animating or blocks are being mined, check if this section is affected.
+		boolean checkActive = !ActiveChestLids.isEmpty();
+		Long2ObjectMap<?> breaks = breakProgressMap;
+		boolean checkBreaks = breaks != null && !breaks.isEmpty();
+		if (checkActive || checkBreaks) {
+			BlockEntity[] chests = sc.chests;
+			BlockEntity[] partners = sc.partners;
+			for (int i = 0; i < sc.chestCount; i++) {
+				BlockEntity be = chests[i];
+				if (checkActive && (ActiveChestLids.isActive(be) || (partners[i] != null && ActiveChestLids.isActive(partners[i])))) {
+					return raw;
+				}
+				if (checkBreaks && breaks.containsKey(be.getBlockPos().asLong())) {
+					return raw;
+				}
+			}
+		}
+
+		byte secVis;
+		if (fvis == -2) {
+			double fdx = Math.max(Math.abs(camX - sc.minX), Math.abs(camX - sc.maxX));
+			double fdy = Math.max(Math.abs(camY - sc.minY), Math.abs(camY - sc.maxY));
+			double fdz = Math.max(Math.abs(camZ - sc.minZ), Math.abs(camZ - sc.maxZ));
+			secVis = (byte) ((fdx * fdx + fdy * fdy + fdz * fdz < VIEW_DIST_SQ) ? 1 : 2);
+		} else {
+			secVis = 3;
+		}
+
+		int idx = visibleSectionCount;
+		if (idx == visibleSections.length) {
+			int next = idx << 1;
+			visibleSections = Arrays.copyOf(visibleSections, next);
+			visibleSectionVis = Arrays.copyOf(visibleSectionVis, next);
+		}
+		visibleSections[idx] = sc;
+		visibleSectionVis[idx] = secVis;
+		visibleSectionCount = idx + 1;
+		return sc.others;
+	}
+
+	private static SectionChests compileSection(BlockEntity[] raw) {
+		int len = raw.length;
+		BlockEntity[] tmpChests = new BlockEntity[len];
+		BlockEntity[] tmpPartners = new BlockEntity[len];
+		int[] tmpBx = new int[len];
+		int[] tmpBy = new int[len];
+		int[] tmpBz = new int[len];
+		byte[] tmpMeta = new byte[len];
+		BlockEntity[] tmpOthers = null;
+		int chestCount = 0;
+		int otherCount = 0;
+		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+		int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+
+		for (int i = 0; i < len; i++) {
+			BlockEntity be = raw[i];
+			int matIdx = -1;
+			if (be != null) {
+				Class<?> cls = be.getClass();
+				if (cls == ChestBlockEntity.class) {
+					matIdx = 0;
+				} else if (cls == TrappedChestBlockEntity.class) {
+					matIdx = 1;
+				} else if (cls == EnderChestBlockEntity.class) {
+					matIdx = 2;
+				}
+			}
+			int meta = matIdx >= 0 ? computeMeta(be.getBlockState(), matIdx) : -1;
+			if (meta >= 0) {
+				BlockPos pos = be.getBlockPos();
+				int x = pos.getX();
+				int y = pos.getY();
+				int z = pos.getZ();
+				tmpChests[chestCount] = be;
+				tmpBx[chestCount] = x;
+				tmpBy[chestCount] = y;
+				tmpBz[chestCount] = z;
+				tmpMeta[chestCount] = (byte) meta;
+				int typeIdx = (meta >> 2) & 3;
+				tmpPartners[chestCount] = typeIdx != 0 ? findPartner(be.getLevel(), pos, be.getBlockState()) : null;
+				if (x < minX) minX = x;
+				if (y < minY) minY = y;
+				if (z < minZ) minZ = z;
+				if (x + 1 > maxX) maxX = x + 1;
+				if (y + 1 > maxY) maxY = y + 1;
+				if (z + 1 > maxZ) maxZ = z + 1;
+				chestCount++;
+			} else {
+				if (tmpOthers == null) {
+					tmpOthers = new BlockEntity[len];
+				}
+				tmpOthers[otherCount++] = be;
+			}
+		}
+
+		return new SectionChests(
+				chestCount == len ? tmpChests : Arrays.copyOf(tmpChests, chestCount),
+				chestCount == len ? tmpPartners : Arrays.copyOf(tmpPartners, chestCount),
+				chestCount == len ? tmpBx : Arrays.copyOf(tmpBx, chestCount),
+				chestCount == len ? tmpBy : Arrays.copyOf(tmpBy, chestCount),
+				chestCount == len ? tmpBz : Arrays.copyOf(tmpBz, chestCount),
+				chestCount == len ? tmpMeta : Arrays.copyOf(tmpMeta, chestCount),
+				otherCount == 0 ? null : Arrays.copyOf(tmpOthers, otherCount),
+				chestCount,
+				minX, minY, minZ, maxX, maxY, maxZ);
+	}
+
+	private static void drainVisibleSections() {
+		int sCount = visibleSectionCount;
+		visibleSectionCount = 0;
+		if (sCount == 0) {
+			return;
+		}
+		FrustumAccess frustum = frameFrustum;
+		double cx = camX, cy = camY, cz = camZ;
+		int tick = clientTick;
+		for (int s = 0; s < sCount; s++) {
+			SectionChests sc = visibleSections[s];
+			visibleSections[s] = null;
+			int secVis = visibleSectionVis[s];
+			int cc = sc.chestCount;
+			BlockEntity[] chests = sc.chests;
+			BlockEntity[] partners = sc.partners;
+			int[] sbx = sc.bx;
+			int[] sby = sc.by;
+			int[] sbz = sc.bz;
+			byte[] smeta = sc.meta;
+			int[] slights = sc.lights;
+			int[] slightTicks = sc.lightTicks;
+			for (int i = 0; i < cc; i++) {
+				BlockEntity be = chests[i];
+				if (be.isRemoved()) {
+					continue;
+				}
+				int x = sbx[i];
+				int y = sby[i];
+				int z = sbz[i];
+				if (secVis >= 2) {
+					double dx = x + 0.5 - cx;
+					double dy = y + 0.5 - cy;
+					double dz = z + 0.5 - cz;
+					if (dx * dx + dy * dy + dz * dz >= VIEW_DIST_SQ) {
+						continue;
+					}
+					if (secVis == 3 && frustum != null) {
+						int vis = frustum.polarium$cubeInFrustum(x, y, z, x + 1.0, y + 1.0, z + 1.0);
+						if (vis != -2 && vis != -1) {
+							if (CULLABLE_ON_BE) {
+								try {
+									EC_SET_OUT_OF_CAMERA.invokeExact((Object) be, true);
+								} catch (Throwable ignored) {}
+							}
+							continue;
+						}
+					}
+				}
+				if (CULLABLE_ON_BE) {
+					try {
+						EC_SET_OUT_OF_CAMERA.invokeExact((Object) be, false);
+						if ((boolean) EC_IS_CULLED.invokeExact((Object) be) && !(boolean) EC_IS_FORCED_VISIBLE.invokeExact((Object) be)) {
+							continue;
+						}
+					} catch (Throwable ignored) {}
+				}
+				int lt = slights[i];
+				if (lt < 0 || (lightRefreshes < MAX_LIGHT_REFRESHES_PER_FRAME
+						&& (((x * 31 + y * 17 + z + tick) & 63) == 0)
+						&& slightTicks[i] != tick)) {
+					if (lt >= 0) {
+						lightRefreshes++;
+					}
+					Level level = be.getLevel();
+					if (level != null) {
+						BlockPos pos = be.getBlockPos();
+						lt = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, pos), level.getBrightness(LightLayer.SKY, pos));
+						BlockEntity partner = partners[i];
+						if (partner != null && !partner.isRemoved()) {
+							BlockPos pPos = partner.getBlockPos();
+							int pLight = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, pPos), level.getBrightness(LightLayer.SKY, pPos));
+							int b = Math.max(lt & 0xFFFF, pLight & 0xFFFF);
+							int sk = Math.max((lt >>> 16) & 0xFFFF, (pLight >>> 16) & 0xFFFF);
+							lt = (sk << 16) | b;
+						}
+					} else {
+						lt = 0x00F000F0;
+					}
+					slights[i] = lt;
+					slightTicks[i] = tick;
+				}
+				int m = smeta[i] & 0xFF;
+				int outIdx = count;
+				if (outIdx == posX.length) {
+					int next = outIdx << 1;
+					posX = Arrays.copyOf(posX, next);
+					posY = Arrays.copyOf(posY, next);
+					posZ = Arrays.copyOf(posZ, next);
+					lights = Arrays.copyOf(lights, next);
+					keys = Arrays.copyOf(keys, next);
+				}
+				posX[outIdx] = x;
+				posY[outIdx] = y;
+				posZ[outIdx] = z;
+				lights[outIdx] = lt;
+				keys[outIdx] = m;
+				TYPE_COUNTS[(m >> 2) & 3]++;
+				count = outIdx + 1;
+			}
+		}
+	}
+
 	/** Submits one sentinel model so ModelFeatureRenderer flushes all collected chests in 1–3 GPU draw calls. */
 	public static void submitSentinel(SubmitNodeCollector output) {
-		if (count > 0 && cachedModels != null && cachedSprites != null && !GpuBatches.disabled()) {
+		if ((count > 0 || visibleSectionCount > 0) && cachedModels != null && cachedSprites != null && !GpuBatches.disabled()) {
 			ChestModel model = cachedModels.select(ChestType.SINGLE);
 			SpriteId spriteId = Sheets.chooseSprite(ChestRenderState.ChestMaterialType.REGULAR, ChestType.SINGLE);
 			//#if MC >= 26.3
@@ -365,6 +665,7 @@ public final class GpuChests {
 
 	/** Writes all collected closed chests directly into GpuEntities' batch buffers (1 batch lookup per chest type). */
 	public static void flush(GpuEntities gpu) {
+		drainVisibleSections();
 		int n = count;
 		count = 0;
 		if (n == 0 || cachedModels == null || cachedSprites == null || renderType == null || !gpu.batches().preparing()) {
@@ -452,6 +753,7 @@ public final class GpuChests {
 			xmasTextures = access.polarium$xmasTextures();
 			renderType = models.select(ChestType.SINGLE).renderType(Sheets.CHEST_SHEET);
 			templatesBuilt = false;
+			SECTION_CACHE.clear();
 		}
 		var pipeline = InstancedPipelines.pipeline(renderType);
 		boolean ready = InstancedPipelines.ready(pipeline, ModelMesh.SHADER);

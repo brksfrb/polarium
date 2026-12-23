@@ -108,7 +108,12 @@
 		"LevelRendererChunkCompileMixin",
 		"BlockEntityChestCacheMixin",
 		"ChestRendererAccess",
-		"BlockEntityRenderDispatcherMixin"
+		"BlockEntityRenderDispatcherMixin",
+		"ChestBlockTickerMixin",
+		"EnderChestBlockTickerMixin",
+		"ChestLidTriggerMixin",
+		"ClientLevelChestTickMixin",
+		"SodiumBlockEntityMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
