@@ -1,0 +1,413 @@
+//#if MC >= 26.2
+package com.arcticlauncher.polarium.gpu;
+
+import com.arcticlauncher.polarium.mixin.ChestRendererAccess;
+import com.mojang.blaze3d.vertex.PoseStack;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.object.chest.ChestModel;
+import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.client.renderer.MultiblockChestResources;
+import net.minecraft.client.renderer.Sheets;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.blockentity.ChestRenderer;
+import net.minecraft.client.renderer.blockentity.state.ChestRenderState;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.sprite.SpriteGetter;
+import net.minecraft.client.resources.model.sprite.SpriteId;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.EnderChestBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
+import net.minecraft.world.level.block.entity.LidBlockEntity;
+import net.minecraft.world.level.block.entity.TrappedChestBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Retained direct GPU-instanced fast path for closed vanilla chests (single,
+ * double, trapped, ender, christmas) across both Vanilla and Sodium.
+ *
+ * <p>Bypasses per-chest {@code ChestRenderState} allocation,
+ * {@code ChestBlock.combine}, {@code BrightnessCombiner}, {@code PoseStack}
+ * copies, {@code ModelFeatureRenderer.Submit}, and {@code model.setupAnim(0)}.
+ * Each closed chest caches its static metadata and light directly on the
+ * {@link BlockEntity} (staggered light refresh every 16 ticks) and is drawn
+ * in 1–3 {@code glDrawElementsInstanced} calls via {@link GpuEntities}.
+ *
+ * <p>Any chest that is opening/open, being mined (breakProgress != null), or
+ * is a modded/copper subclass falls back seamlessly to vanilla {@code ChestRenderer}.
+ * Disable with {@code -Dpolarium.gpuChests=false}.
+ */
+public final class GpuChests {
+	private static final Logger LOG = LoggerFactory.getLogger("Polarium");
+	private static final boolean ON = !"false".equals(System.getProperty("polarium.gpuChests"));
+	private static final double VIEW_DIST_SQ = 64.0 * 64.0;
+	private static final ChestType[] CHEST_TYPES = {ChestType.SINGLE, ChestType.LEFT, ChestType.RIGHT};
+	private static final Direction[] FACINGS = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
+	private static final ChestRenderState.ChestMaterialType[] MATERIALS = {
+		ChestRenderState.ChestMaterialType.REGULAR,
+		ChestRenderState.ChestMaterialType.TRAPPED,
+		ChestRenderState.ChestMaterialType.ENDER_CHEST,
+		ChestRenderState.ChestMaterialType.CHRISTMAS
+	};
+	private static final PoseStack IDENTITY_POSE = new PoseStack();
+
+	/** Sentinel state object on our one dummy Model submit so ModelFeatureRenderer flushes our batch. */
+	public static final Float SENTINEL_STATE = Float.valueOf(Float.NaN);
+
+	private static @Nullable MultiblockChestResources<ChestModel> cachedModels;
+	private static @Nullable SpriteGetter cachedSprites;
+	private static @Nullable RenderType renderType;
+	private static boolean xmasTextures;
+	private static boolean loggedReady;
+	private static boolean active;
+
+	// Precomputed closed-pose instance templates [chestType][facing] and sprite UVs [material][chestType][4].
+	private static final float[][][] TEMPLATES = new float[3][4][];
+	private static final boolean[][][] PART_DRAWN = new boolean[3][4][];
+	private static final float[][][] SPRITE_UVS = new float[4][3][4];
+	private static boolean templatesBuilt;
+
+	private static double camX;
+	private static double camY;
+	private static double camZ;
+	private static int clientTick;
+
+	// Flat primitive arrays for zero-allocation per-chest collection.
+	private static int[] posX = new int[256];
+	private static int[] posY = new int[256];
+	private static int[] posZ = new int[256];
+	private static int[] lights = new int[256];
+	/** Packed: (materialIdx << 4) | (chestTypeIdx << 2) | facingIdx */
+	private static int[] keys = new int[256];
+	private static int count;
+
+	private GpuChests() {}
+
+	/** Called at the start of GameRenderer.extract (render thread). */
+	public static void beginFrame() {
+		count = 0;
+		Minecraft mc = Minecraft.getInstance();
+		clientTick = mc.level != null ? (int) mc.level.getGameTime() : 0;
+		active = ON && !GpuBatches.disabled() && !GpuBatches.modelMod();
+	}
+
+	/**
+	 * Attempts to take a closed vanilla chest onto the retained GPU instancing
+	 * path. Returns {@code true} if taken (caller returns null from tryExtractRenderState).
+	 */
+	public static boolean tryCollect(BlockEntity be, float partialTick, Vec3 cameraPos, BlockEntityRenderDispatcher dispatcher) {
+		if (!active) {
+			return false;
+		}
+		Class<?> cls = be.getClass();
+		int matIdx;
+		if (cls == ChestBlockEntity.class) {
+			matIdx = 0; // REGULAR (or CHRISTMAS)
+		} else if (cls == TrappedChestBlockEntity.class) {
+			matIdx = 1; // TRAPPED (or CHRISTMAS)
+		} else if (cls == EnderChestBlockEntity.class) {
+			matIdx = 2; // ENDER_CHEST
+		} else {
+			return false;
+		}
+
+		BlockPos pos = be.getBlockPos();
+		int bx = pos.getX();
+		int by = pos.getY();
+		int bz = pos.getZ();
+		double dx = bx + 0.5 - cameraPos.x();
+		double dy = by + 0.5 - cameraPos.y();
+		double dz = bz + 0.5 - cameraPos.z();
+		if (dx * dx + dy * dy + dz * dz >= VIEW_DIST_SQ) {
+			// Out of view distance: vanilla would return null anyway.
+			return true;
+		}
+
+		// If this chest is open or animating, let vanilla ChestRenderer draw it.
+		if (((LidBlockEntity) be).getOpenNess(partialTick) > 0.0f) {
+			return false;
+		}
+
+		if (!ensureModels(be, dispatcher)) {
+			return false;
+		}
+
+		BlockState state = be.getBlockState();
+		BlockEntityChestCache cache = (BlockEntityChestCache) be;
+		int meta;
+		BlockEntity partner = cache.polarium$chestPartner();
+		if (cache.polarium$chestState() == state) {
+			meta = cache.polarium$chestMeta();
+			if (meta < 0) {
+				return false; // unsupported blockstate (e.g. copper chest)
+			}
+			// Re-validate double-chest partner if it was removed.
+			if (partner != null && partner.isRemoved()) {
+				partner = findPartner(be.getLevel(), pos, state);
+				cache.polarium$chestPartner(partner);
+			}
+		} else {
+			meta = computeMeta(state, matIdx);
+			cache.polarium$chestState(state);
+			cache.polarium$chestMeta(meta);
+			cache.polarium$chestLight(-1);
+			if (meta < 0) {
+				cache.polarium$chestPartner(null);
+				return false;
+			}
+			int typeIdx = (meta >> 2) & 3;
+			partner = typeIdx != 0 ? findPartner(be.getLevel(), pos, state) : null;
+			cache.polarium$chestPartner(partner);
+		}
+
+		// If the other half of a double chest is open, let vanilla animate both halves together.
+		if (partner instanceof LidBlockEntity lid && lid.getOpenNess(partialTick) > 0.0f) {
+			return false;
+		}
+
+		int light = cache.polarium$chestLight();
+		int lightTick = cache.polarium$chestLightTick();
+		if (light < 0 || (((bx * 31 + by * 17 + bz + clientTick) & 15) == 0 && lightTick != clientTick)) {
+			Level level = be.getLevel();
+			if (level != null) {
+				light = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, pos), level.getBrightness(LightLayer.SKY, pos));
+				if (partner != null) {
+					BlockPos pPos = partner.getBlockPos();
+					int pLight = LightCoordsUtil.pack(level.getBrightness(LightLayer.BLOCK, pPos), level.getBrightness(LightLayer.SKY, pPos));
+					int b = Math.max(light & 0xFFFF, pLight & 0xFFFF);
+					int s = Math.max((light >>> 16) & 0xFFFF, (pLight >>> 16) & 0xFFFF);
+					light = (s << 16) | b;
+				}
+			} else {
+				light = 0x00F000F0;
+			}
+			cache.polarium$chestLight(light);
+			cache.polarium$chestLightTick(clientTick);
+		}
+
+		camX = cameraPos.x();
+		camY = cameraPos.y();
+		camZ = cameraPos.z();
+
+		int i = count;
+		if (i == posX.length) {
+			int next = i << 1;
+			posX = Arrays.copyOf(posX, next);
+			posY = Arrays.copyOf(posY, next);
+			posZ = Arrays.copyOf(posZ, next);
+			lights = Arrays.copyOf(lights, next);
+			keys = Arrays.copyOf(keys, next);
+		}
+		posX[i] = bx;
+		posY[i] = by;
+		posZ[i] = bz;
+		lights[i] = light;
+		keys[i] = meta;
+		count = i + 1;
+		return true;
+	}
+
+	/** Submits one sentinel model so ModelFeatureRenderer flushes all collected chests in 1–3 GPU draw calls. */
+	public static void submitSentinel(SubmitNodeCollector output) {
+		if (count > 0 && cachedModels != null && cachedSprites != null && !GpuBatches.disabled()) {
+			ChestModel model = cachedModels.select(ChestType.SINGLE);
+			SpriteId spriteId = Sheets.chooseSprite(ChestRenderState.ChestMaterialType.REGULAR, ChestType.SINGLE);
+			//#if MC >= 26.3
+			output.submitModel(model, SENTINEL_STATE, IDENTITY_POSE, 0, OverlayTexture.NO_OVERLAY, -1, spriteId, cachedSprites, 0);
+			//#else
+			output.submitModel(model, SENTINEL_STATE, IDENTITY_POSE, 0, OverlayTexture.NO_OVERLAY, -1, spriteId, cachedSprites, 0, null);
+			//#endif
+		}
+	}
+
+	/** Writes all collected closed chests directly into GpuEntities' batch buffers (zero setupAnim, zero matrix math). */
+	public static void flush(GpuEntities gpu) {
+		int n = count;
+		count = 0;
+		if (n == 0 || cachedModels == null || cachedSprites == null || renderType == null || !gpu.batches().preparing()) {
+			return;
+		}
+		try {
+			if (!templatesBuilt) {
+				buildTemplates(gpu);
+			}
+			if (!templatesBuilt) {
+				return;
+			}
+			GpuBatches batches = gpu.batches();
+			ModelMesh[] meshes = {
+				gpu.mesh(cachedModels.select(ChestType.SINGLE)),
+				gpu.mesh(cachedModels.select(ChestType.LEFT)),
+				gpu.mesh(cachedModels.select(ChestType.RIGHT))
+			};
+			double cx = camX;
+			double cy = camY;
+			double cz = camZ;
+			for (int i = 0; i < n; i++) {
+				int key = keys[i];
+				int facingIdx = key & 3;
+				int typeIdx = (key >> 2) & 3;
+				int matIdx = (key >> 4) & 3;
+				ModelMesh mesh = meshes[typeIdx];
+				float[] tpl = TEMPLATES[typeIdx][facingIdx];
+				boolean[] drawn = PART_DRAWN[typeIdx][facingIdx];
+				float[] uv = SPRITE_UVS[matIdx][typeIdx];
+				InstanceData data = batches.add(renderType, mesh, null);
+				int start = data.reserve(mesh.texelsPerInstance) * 4;
+				float[] out = data.array();
+				System.arraycopy(tpl, 0, out, start, tpl.length);
+				int lt = lights[i];
+				out[start + 6] = lt & 0xFFFF;
+				out[start + 7] = (lt >>> 16) & 0xFFFF;
+				out[start + 8] = uv[0];
+				out[start + 9] = uv[1];
+				out[start + 10] = uv[2];
+				out[start + 11] = uv[3];
+				float tx = (float) (posX[i] - cx);
+				float ty = (float) (posY[i] - cy);
+				float tz = (float) (posZ[i] - cz);
+				for (int p = 0; p < drawn.length; p++) {
+					if (drawn[p]) {
+						int po = start + 12 + p * 12;
+						out[po + 3] += tx;
+						out[po + 7] += ty;
+						out[po + 11] += tz;
+					}
+				}
+			}
+		} catch (RuntimeException | LinkageError e) {
+			GpuBatches.disable("couldn't draw closed chests on the GPU", e);
+		}
+	}
+
+	private static boolean ensureModels(BlockEntity be, BlockEntityRenderDispatcher dispatcher) {
+		BlockEntityRenderer<?, ?> renderer = dispatcher.getRenderer(be);
+		if (!(renderer instanceof ChestRenderer<?>)) {
+			return false;
+		}
+		ChestRendererAccess access = (ChestRendererAccess) renderer;
+		MultiblockChestResources<ChestModel> models = access.polarium$models();
+		SpriteGetter sprites = access.polarium$sprites();
+		if (models == null || sprites == null) {
+			return false;
+		}
+		if (models != cachedModels || sprites != cachedSprites) {
+			cachedModels = models;
+			cachedSprites = sprites;
+			xmasTextures = access.polarium$xmasTextures();
+			renderType = models.select(ChestType.SINGLE).renderType(Sheets.CHEST_SHEET);
+			templatesBuilt = false;
+		}
+		var pipeline = InstancedPipelines.pipeline(renderType);
+		return InstancedPipelines.ready(pipeline, ModelMesh.SHADER);
+	}
+
+	private static void buildTemplates(GpuEntities gpu) {
+		if (cachedModels == null || cachedSprites == null) {
+			return;
+		}
+		float[] dummyUv = {0f, 0f, 1f, 1f};
+		List<Matrix4f> stack = new ArrayList<>();
+		for (int t = 0; t < 3; t++) {
+			ChestModel model = cachedModels.select(CHEST_TYPES[t]);
+			ModelMesh mesh = gpu.mesh(model);
+			model.setupAnim(0.0f);
+			float[] partVals = new float[mesh.parts.length * PartPoses.VALUES_PER_PART];
+			PartPoses.copyParts(mesh.parts, partVals, 0);
+			int floatsPerInst = mesh.texelsPerInstance * 4;
+			for (int f = 0; f < 4; f++) {
+				Matrix4f root = new Matrix4f(ChestRenderer.modelTransformation(FACINGS[f]).getMatrix());
+				float[] tpl = new float[floatsPerInst];
+				PartPoses.write(mesh, partVals, 0, root, -1, OverlayTexture.NO_OVERLAY, 0, dummyUv, 0, tpl, 0, stack);
+				TEMPLATES[t][f] = tpl;
+				boolean[] drawn = new boolean[mesh.parts.length];
+				for (int p = 0; p < mesh.parts.length; p++) {
+					int po = 12 + p * 12;
+					drawn[p] = tpl[po] != 0f || tpl[po + 1] != 0f || tpl[po + 2] != 0f
+							|| tpl[po + 4] != 0f || tpl[po + 5] != 0f || tpl[po + 6] != 0f
+							|| tpl[po + 8] != 0f || tpl[po + 9] != 0f || tpl[po + 10] != 0f;
+				}
+				PART_DRAWN[t][f] = drawn;
+			}
+			for (int m = 0; m < 4; m++) {
+				SpriteId sid = Sheets.chooseSprite(MATERIALS[m], CHEST_TYPES[t]);
+				TextureAtlasSprite sp = cachedSprites.get(sid);
+				float u0 = sp.getU0();
+				float v0 = sp.getV0();
+				SPRITE_UVS[m][t][0] = u0;
+				SPRITE_UVS[m][t][1] = v0;
+				SPRITE_UVS[m][t][2] = sp.getU1() - u0;
+				SPRITE_UVS[m][t][3] = sp.getV1() - v0;
+			}
+		}
+		templatesBuilt = true;
+		if (!loggedReady) {
+			loggedReady = true;
+			LOG.info("Polarium: closed chests drawn directly on the GPU (retained metadata & closed-pose templates)");
+		}
+	}
+
+	private static int computeMeta(BlockState state, int baseMatIdx) {
+		Direction facing;
+		int typeIdx;
+		if (baseMatIdx == 2) {
+			if (!state.hasProperty(EnderChestBlock.FACING)) {
+				return -1;
+			}
+			facing = state.getValue(EnderChestBlock.FACING);
+			typeIdx = 0;
+		} else {
+			// Only standard ChestBlock / TrappedChestBlock (not copper chests with weathering states).
+			if (!(state.getBlock() instanceof ChestBlock) || state.getBlock().getClass() != ChestBlock.class
+					&& state.getBlock().getClass() != net.minecraft.world.level.block.TrappedChestBlock.class) {
+				return -1;
+			}
+			if (!state.hasProperty(ChestBlock.FACING) || !state.hasProperty(ChestBlock.TYPE)) {
+				return -1;
+			}
+			facing = state.getValue(ChestBlock.FACING);
+			ChestType ct = state.getValue(ChestBlock.TYPE);
+			typeIdx = ct == ChestType.SINGLE ? 0 : ct == ChestType.LEFT ? 1 : 2;
+		}
+		int facingIdx = switch (facing) {
+			case NORTH -> 0;
+			case SOUTH -> 1;
+			case WEST -> 2;
+			case EAST -> 3;
+			default -> -1;
+		};
+		if (facingIdx < 0) {
+			return -1;
+		}
+		int matIdx = (xmasTextures && baseMatIdx != 2) ? 3 : baseMatIdx;
+		return (matIdx << 4) | (typeIdx << 2) | facingIdx;
+	}
+
+	private static @Nullable BlockEntity findPartner(@Nullable Level level, BlockPos pos, BlockState state) {
+		if (level == null || !state.hasProperty(ChestBlock.TYPE) || !state.hasProperty(ChestBlock.FACING)) {
+			return null;
+		}
+		Direction dir = ChestBlock.getConnectedDirection(state);
+		BlockEntity other = level.getBlockEntity(pos.relative(dir));
+		return other instanceof ChestBlockEntity ? other : null;
+	}
+}
+//#endif

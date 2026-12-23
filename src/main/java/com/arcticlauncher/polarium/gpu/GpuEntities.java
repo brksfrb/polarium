@@ -517,7 +517,7 @@ public final class GpuEntities {
 		return mesh;
 	}
 
-	private ModelMesh mesh(Model<?> model) {
+	ModelMesh mesh(Model<?> model) {
 		ModelMesh mesh = meshes.get(model);
 		if (mesh == null) {
 			mesh = ModelMesh.build(model);

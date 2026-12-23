@@ -105,7 +105,10 @@
 		"QuadParticleRenderStateMixin",
 		"ClientPacketListenerExplosionMixin",
 		"PrimedTntSmokeMixin",
-		"LevelRendererChunkCompileMixin"
+		"LevelRendererChunkCompileMixin",
+		"BlockEntityChestCacheMixin",
+		"ChestRendererAccess",
+		"BlockEntityRenderDispatcherMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
