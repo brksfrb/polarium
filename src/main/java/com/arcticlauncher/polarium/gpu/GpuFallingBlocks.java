@@ -145,9 +145,9 @@ public final class GpuFallingBlocks {
 			return false;
 		}
 		float partialTicks = framePartialTicks;
-		float tx = (float) (Mth.lerp(partialTicks, fb.xOld, fb.getX()) - camX) - 0.5f;
-		float ty = (float) (Mth.lerp(partialTicks, fb.yOld, fb.getY()) - camY);
-		float tz = (float) (Mth.lerp(partialTicks, fb.zOld, fb.getZ()) - camZ) - 0.5f;
+		float tx = (float) (Mth.lerp(partialTicks, fb.xo, fb.getX()) - camX) - 0.5f;
+		float ty = (float) (Mth.lerp(partialTicks, fb.yo, fb.getY()) - camY);
+		float tz = (float) (Mth.lerp(partialTicks, fb.zo, fb.getZ()) - camZ) - 0.5f;
 		int light = frameDispatcher.getPackedLightCoords(fb, partialTicks);
 		synchronized (GpuFallingBlocks.class) {
 			int i = count;

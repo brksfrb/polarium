@@ -104,9 +104,9 @@ public final class GpuTnt {
 			f *= f;
 			s = 1.0f + f * 0.3f;
 		}
-		float ex = (float) (Mth.lerp(partialTicks, tnt.xOld, tnt.getX()) - camX);
-		float ey = (float) (Mth.lerp(partialTicks, tnt.yOld, tnt.getY()) - camY);
-		float ez = (float) (Mth.lerp(partialTicks, tnt.zOld, tnt.getZ()) - camZ);
+		float ex = (float) (Mth.lerp(partialTicks, tnt.xo, tnt.getX()) - camX);
+		float ey = (float) (Mth.lerp(partialTicks, tnt.yo, tnt.getY()) - camY);
+		float ez = (float) (Mth.lerp(partialTicks, tnt.zo, tnt.getZ()) - camZ);
 		float tx = ex - 0.5f * s;
 		float ty = ey + 0.5f - 0.5f * s;
 		float tz = ez - 0.5f * s;
