@@ -287,7 +287,7 @@ public final class GpuChests {
 				float tz = (float) (posZ[i] - cz);
 				for (int p = 0; p < drawn.length; p++) {
 					if (drawn[p]) {
-						int po = start + 12 + p * 12;
+						int po = start + PartPoses.HEADER_TEXELS * 4 + p * 12;
 						out[po + 3] += tx;
 						out[po + 7] += ty;
 						out[po + 11] += tz;
@@ -341,7 +341,7 @@ public final class GpuChests {
 				TEMPLATES[t][f] = tpl;
 				boolean[] drawn = new boolean[mesh.parts.length];
 				for (int p = 0; p < mesh.parts.length; p++) {
-					int po = 12 + p * 12;
+					int po = PartPoses.HEADER_TEXELS * 4 + p * 12;
 					drawn[p] = tpl[po] != 0f || tpl[po + 1] != 0f || tpl[po + 2] != 0f
 							|| tpl[po + 4] != 0f || tpl[po + 5] != 0f || tpl[po + 6] != 0f
 							|| tpl[po + 8] != 0f || tpl[po + 9] != 0f || tpl[po + 10] != 0f;
