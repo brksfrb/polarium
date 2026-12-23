@@ -4,6 +4,7 @@ package com.arcticlauncher.polarium.mixin;
 import com.arcticlauncher.polarium.gpu.GpuBatches;
 import com.arcticlauncher.polarium.gpu.GpuBatchesHolder;
 import com.arcticlauncher.polarium.gpu.GpuBlocks;
+import com.arcticlauncher.polarium.gpu.GpuFallingBlocks;
 import com.arcticlauncher.polarium.gpu.GpuTnt;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -31,6 +32,10 @@ abstract class BlockModelFeatureRendererMixin implements GpuBatchesHolder {
 		for (BlockModelFeatureRenderer.Submit submit : submits) {
 			if (submit.modelParts() == GpuTnt.SENTINEL_PARTS) {
 				GpuTnt.flush(polarium$gpu);
+				continue;
+			}
+			if (submit.modelParts() == GpuFallingBlocks.SENTINEL_PARTS) {
+				GpuFallingBlocks.flush(polarium$gpu);
 				continue;
 			}
 			if (!polarium$gpu.capture(submit)) {

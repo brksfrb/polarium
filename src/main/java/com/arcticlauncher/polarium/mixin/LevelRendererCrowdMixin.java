@@ -54,6 +54,7 @@ abstract class LevelRendererCrowdMixin {
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.CROWD_END);
 		Crowd.endSubmits(output);
 		com.arcticlauncher.polarium.gpu.GpuTnt.submitSentinel(output);
+		com.arcticlauncher.polarium.gpu.GpuFallingBlocks.submitSentinel(output);
 		com.arcticlauncher.polarium.gpu.GpuChests.submitSentinel(output);
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.CROWD_END);
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.SUBMIT_ENTITIES);

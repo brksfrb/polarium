@@ -2,6 +2,7 @@
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.ParallelExtract;
+import com.arcticlauncher.polarium.gpu.GpuFallingBlocks;
 import com.arcticlauncher.polarium.gpu.GpuTnt;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -21,6 +22,7 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.world.TickRateManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
@@ -76,6 +78,7 @@ abstract class LevelExtractorMixin {
 		float running = deltaTracker.getGameTimeDeltaPartialTick(true);
 		EntityRenderDispatcher dispatcher = this.levelRenderer.entityRenderDispatcher();
 		GpuTnt.beginFrame(camX, camY, camZ, running, dispatcher);
+		GpuFallingBlocks.beginFrame(camX, camY, camZ, running, dispatcher);
 		com.arcticlauncher.polarium.gpu.GpuChests.beginFrame(camX, camY, camZ, frustum);
 		if (!ParallelExtract.enabled()) {
 			return;
@@ -100,11 +103,13 @@ abstract class LevelExtractorMixin {
 		long chunkFadeDuration = net.minecraft.util.Util.toMillis(this.minecraft.options.chunkSectionFadeInTime().get());
 		ParallelExtract.extractLevel(all, dispatcher,
 				e -> this.isEntityVisible(e, frustum, camX, camY, camZ, tickRateManager.isEntityFrozen(e) ? frozen : running, chunkFadeDuration)
-						&& !(e.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) e)),
+						&& !(e.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) e))
+						&& !(e.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) e)),
 		//#else
 		ParallelExtract.extractLevel(all, dispatcher,
 				e -> this.isEntityVisible(e, frustum, camX, camY, camZ)
-						&& !(e.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) e)),
+						&& !(e.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) e))
+						&& !(e.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) e)),
 		//#endif
 				// The game's camera rules: not the camera's own entity in first person (unless asleep), no other local player.
 				e -> (e != cameraEntity || detached || sleeping) && (!(e instanceof LocalPlayer) || cameraEntity == e),
@@ -125,7 +130,8 @@ abstract class LevelExtractorMixin {
 		if (!original.call(self, entity, frustum, camX, camY, camZ, partialTicks, chunkFadeDuration)) {
 			return false;
 		}
-		return !(entity.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) entity));
+		return !(entity.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) entity))
+				&& !(entity.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) entity));
 	}
 	//#else
 	@WrapOperation(method = "extractVisibleEntities",
@@ -136,7 +142,8 @@ abstract class LevelExtractorMixin {
 		if (!original.call(self, entity, frustum, camX, camY, camZ)) {
 			return false;
 		}
-		return !(entity.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) entity));
+		return !(entity.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) entity))
+				&& !(entity.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) entity));
 	}
 	//#endif
 }
