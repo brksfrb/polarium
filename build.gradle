@@ -168,7 +168,7 @@ sourceSets {
 	main {
 		java.srcDirs = [preprocessedJava, 'shared/src/main/java']
 		if (packOnly) {
-			java.include('**/IndexedPackZip.java', '**/PackZipOwnerMixin.java', '**/PackZipEntriesMixin.java')
+			java.include('**/IndexedPackZip.java', '**/PackZipOwnerMixin.java', '**/PackZipEntriesMixin.java', '**/polarium/log/*.java')
 		}
 	}
 }
@@ -237,7 +237,8 @@ processResources {
 			json.remove('client')
 			def manifest = new File(destinationDir, 'fabric.mod.json')
 			def mod = slurper.parse(manifest)
-			mod.remove('entrypoints')
+			// Only the Async Logger's preLaunch stays: the bench entrypoints are compiled out.
+			mod.entrypoints = [preLaunch: mod.entrypoints.preLaunch]
 			mod.description = 'Faster resource pack and datapack ZIP loading.'
 			manifest.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mod)), 'UTF-8')
 		}
@@ -258,6 +259,30 @@ if (atLeast('26.2') && !packOnly) {
 	}
 	tasks.named('test') {
 		useJUnitPlatform()
+	}
+	// The Async Logger must work on every Log4j the supported games ship, from 1.8.9's 2.0-beta9 to 2.24+: run
+	// its tests (and nothing of Minecraft) against each of those (./gradlew testLog4jCompat).
+	def compatTasks = ['2.0-beta9', '2.8.1', '2.17.2', '2.24.3'].collect { String v ->
+		def conf = configurations.create("log4jCompat_${v.replace('.', '_').replace('-', '_')}") {
+			canBeConsumed = false
+		}
+		dependencies.add(conf.name, dependencies.platform('org.junit:junit-bom:5.11.4'))
+		dependencies.add(conf.name, 'org.junit.jupiter:junit-jupiter')
+		dependencies.add(conf.name, 'org.junit.platform:junit-platform-launcher')
+		dependencies.add(conf.name, "org.apache.logging.log4j:log4j-api:${v}")
+		dependencies.add(conf.name, "org.apache.logging.log4j:log4j-core:${v}")
+		tasks.register("testLog4j_${v.replace('.', '_').replace('-', '_')}", Test) {
+			group = 'verification'
+			description = "Async Logger tests against Log4j ${v}"
+			useJUnitPlatform()
+			testClassesDirs = sourceSets.test.output.classesDirs
+			classpath = sourceSets.test.output + sourceSets.main.output + conf
+			filter.includeTestsMatching('com.arcticlauncher.polarium.log.*')
+		}
+	}
+	tasks.register('testLog4jCompat') {
+		group = 'verification'
+		dependsOn compatTasks
 	}
 } else {
 	sourceSets.test.java.srcDirs = []

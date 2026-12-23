@@ -1,5 +1,6 @@
 package com.arcticlauncher.polarium;
 
+import com.arcticlauncher.polarium.leaves.LeafSettings;
 import java.util.List;
 import java.util.Set;
 import net.fabricmc.loader.api.FabricLoader;
@@ -35,6 +36,10 @@ public final class PolariumMixins implements IMixinConfigPlugin {
 		}
 		if (mixinClassName.endsWith(".SodiumBlockEntityMixin")) {
 			return isModLoaded("sodium") && !OFF;
+		}
+		if (mixinClassName.endsWith(".LeafCullingMixin") && !LeafSettings.active()) {
+			// Smart leaf culling: off by -Dpolarium.smartLeaves=false, with Sodium, or with another leaf-culling mod.
+			return false;
 		}
 		if (mixinClassName.endsWith(".EntityCollideMixin") && skipsEntityCollide(isModLoaded("moonrise"))) {
 			// Moonrise replaces Entity.collide; Mixin can't prepare our wrap on the merged method (crash at startup).

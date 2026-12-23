@@ -92,6 +92,7 @@
 		"CompiledSectionMeshMixin",
 		"UberGpuBufferMixin",
 		"GlProgramUniformCacheMixin",
+		"GpuDeviceClearMixin",
 		"BlockModelLighterMixin",
 		"BiomeColorCacheMixin",
 		"ColormapInvalidateMixin",
@@ -113,7 +114,8 @@
 		"EnderChestBlockTickerMixin",
 		"ChestLidTriggerMixin",
 		"ClientLevelChestTickMixin",
-		"SodiumBlockEntityMixin"
+		"SodiumBlockEntityMixin",
+		"LeafCullingMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -19,7 +19,7 @@ class AsyncCompileTest {
 	}
 
 	/** Hands out futures the test completes; counts starts. */
-	static final class FakeCompiler implements AsyncCompile.Compiler<Compiled> {
+	static class FakeCompiler implements AsyncCompile.Compiler<Compiled> {
 		final List<CompletableFuture<Supplier<Compiled>>> started = new ArrayList<>();
 		final List<Compiled> published = new ArrayList<>();
 		boolean current;
@@ -225,5 +225,50 @@ class AsyncCompileTest {
 		compiler.last().complete(() -> second);
 		assertSame(second, compile.advance());
 		assertEquals(0, failureCalls);
+	}
+
+	@Test
+	void aClearedCacheIsNoticedOncePerTransitionAndRecompiledOnce() {
+		int[] closedChecks = {0};
+		FakeCompiler counting = new FakeCompiler() {
+			@Override
+			public boolean isClosed(Compiled compiled) {
+				closedChecks[0]++;
+				return super.isClosed(compiled);
+			}
+		};
+		AsyncCompile<Compiled> twin = new AsyncCompile<>(counting, e -> {});
+		twin.advance();
+		Compiled first = new Compiled();
+		counting.last().complete(() -> first);
+		assertSame(first, twin.advance());
+		assertSame(first, twin.advance());
+		assertEquals(1, closedChecks[0]);
+		// The game clears its cache (frees the program): one transition, one new compile, however often it's asked meanwhile.
+		first.closed = true;
+		assertNull(twin.advance());
+		int checksAfterDrop = closedChecks[0];
+		for (int frame = 0; frame < 100; frame++) {
+			assertNull(twin.advance());
+		}
+		assertEquals(checksAfterDrop, closedChecks[0], "no drop is noticed again while the new compile is pending");
+		assertEquals(2, counting.started.size());
+		Compiled second = new Compiled();
+		counting.last().complete(() -> second);
+		assertSame(second, twin.advance());
+	}
+
+	@Test
+	void aCompileFinishingAfterAReloadChangedTheSourcesIsDiscardedAndStartedAgain() {
+		assertNull(compile.advance());
+		Compiled stale = new Compiled();
+		compiler.current = false;
+		compiler.last().complete(() -> stale);
+		assertNull(compile.advance());
+		assertTrue(stale.closed);
+		assertEquals(0, compiler.published.size());
+		assertEquals(AsyncCompile.State.NEW, compile.state());
+		assertNull(compile.advance());
+		assertEquals(2, compiler.started.size());
 	}
 }

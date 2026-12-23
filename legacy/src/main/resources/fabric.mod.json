@@ -13,6 +13,7 @@
 	"icon": "assets/polarium/icon.png",
 	"environment": "client",
 	"entrypoints": {
+		"preLaunch": ["com.arcticlauncher.polarium.log.AsyncLoggerPreLaunch"],
 		"client": ["com.arcticlauncher.polarium.legacy.PolariumLegacy"]
 	},
 	"accessWidener": "polarium-legacy.accesswidener",
