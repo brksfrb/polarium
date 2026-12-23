@@ -2,14 +2,16 @@
 package com.arcticlauncher.polarium.gpu;
 
 import com.arcticlauncher.polarium.mixin.ChestRendererAccess;
+import com.arcticlauncher.polarium.mixin.FrustumAccess;
 import com.mojang.blaze3d.vertex.PoseStack;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.object.chest.ChestModel;
-import net.minecraft.util.LightCoordsUtil;
-import net.minecraft.world.level.LightLayer;
 import net.minecraft.client.renderer.MultiblockChestResources;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -17,6 +19,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
 import net.minecraft.client.renderer.blockentity.state.ChestRenderState;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -24,7 +27,9 @@ import net.minecraft.client.resources.model.sprite.SpriteGetter;
 import net.minecraft.client.resources.model.sprite.SpriteId;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.EnderChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -44,12 +49,10 @@ import org.slf4j.LoggerFactory;
  * Retained direct GPU-instanced fast path for closed vanilla chests (single,
  * double, trapped, ender, christmas) across both Vanilla and Sodium.
  *
- * <p>Bypasses per-chest {@code ChestRenderState} allocation,
- * {@code ChestBlock.combine}, {@code BrightnessCombiner}, {@code PoseStack}
- * copies, {@code ModelFeatureRenderer.Submit}, and {@code model.setupAnim(0)}.
- * Each closed chest caches its static metadata and light directly on the
- * {@link BlockEntity} (staggered light refresh every 16 ticks) and is drawn
- * in 1–3 {@code glDrawElementsInstanced} calls via {@link GpuEntities}.
+ * <p>Performs zero-alloc frustum culling, optional EntityCulling occlusion
+ * checks (without AABB allocation), per-BlockEntity cached metadata and
+ * staggered light refresh, precomputed closed-pose instance templates, and
+ * 1-call-per-type bulk {@link GpuBatches} submission (1–3 GPU draw calls total).
  *
  * <p>Any chest that is opening/open, being mined (breakProgress != null), or
  * is a modded/copper subclass falls back seamlessly to vanilla {@code ChestRenderer}.
@@ -72,12 +75,42 @@ public final class GpuChests {
 	/** Sentinel state object on our one dummy Model submit so ModelFeatureRenderer flushes our batch. */
 	public static final Float SENTINEL_STATE = Float.valueOf(Float.NaN);
 
+	// Optional zero-dep EntityCulling Cullable bridge (2ns occlusion check, no AABB alloc).
+	private static final @Nullable Class<?> CULLABLE_CLASS;
+	private static final @Nullable MethodHandle EC_IS_CULLED;
+	private static final @Nullable MethodHandle EC_IS_FORCED_VISIBLE;
+	private static final @Nullable MethodHandle EC_SET_OUT_OF_CAMERA;
+
+	static {
+		Class<?> cls = null;
+		MethodHandle isCulled = null;
+		MethodHandle isForced = null;
+		MethodHandle setOoc = null;
+		try {
+			cls = Class.forName("dev.tr7zw.entityculling.access.Cullable");
+			MethodHandles.Lookup lk = MethodHandles.publicLookup();
+			isCulled = lk.findVirtual(cls, "isCulled", MethodType.methodType(boolean.class))
+					.asType(MethodType.methodType(boolean.class, Object.class));
+			isForced = lk.findVirtual(cls, "isForcedVisible", MethodType.methodType(boolean.class))
+					.asType(MethodType.methodType(boolean.class, Object.class));
+			setOoc = lk.findVirtual(cls, "setOutOfCamera", MethodType.methodType(void.class, boolean.class))
+					.asType(MethodType.methodType(void.class, Object.class, boolean.class));
+		} catch (Throwable ignored) {
+			cls = null;
+		}
+		CULLABLE_CLASS = cls;
+		EC_IS_CULLED = isCulled;
+		EC_IS_FORCED_VISIBLE = isForced;
+		EC_SET_OUT_OF_CAMERA = setOoc;
+	}
+
 	private static @Nullable MultiblockChestResources<ChestModel> cachedModels;
 	private static @Nullable SpriteGetter cachedSprites;
 	private static @Nullable RenderType renderType;
 	private static boolean xmasTextures;
 	private static boolean loggedReady;
 	private static boolean active;
+	private static boolean framePipelineReady;
 
 	// Precomputed closed-pose instance templates [chestType][facing] and sprite UVs [material][chestType][4].
 	private static final float[][][] TEMPLATES = new float[3][4][];
@@ -88,6 +121,7 @@ public final class GpuChests {
 	private static double camX;
 	private static double camY;
 	private static double camZ;
+	private static @Nullable FrustumAccess frameFrustum;
 	private static int clientTick;
 
 	// Flat primitive arrays for zero-allocation per-chest collection.
@@ -97,19 +131,26 @@ public final class GpuChests {
 	private static int[] lights = new int[256];
 	/** Packed: (materialIdx << 4) | (chestTypeIdx << 2) | facingIdx */
 	private static int[] keys = new int[256];
+	private static final int[] TYPE_COUNTS = new int[3];
 	private static int count;
 
 	private GpuChests() {}
 
-	/** Called at the start of LevelExtractor.extractVisibleEntities with the exact live camera position. */
-	public static void beginFrame(double cx, double cy, double cz) {
+	/** Called at the start of LevelExtractor.extractVisibleEntities with the exact live camera position and frustum. */
+	public static void beginFrame(double cx, double cy, double cz, @Nullable Frustum frustum) {
 		camX = cx;
 		camY = cy;
 		camZ = cz;
+		frameFrustum = frustum != null && frustum.getClass() == Frustum.class ? (FrustumAccess) frustum : null;
 		count = 0;
+		TYPE_COUNTS[0] = 0;
+		TYPE_COUNTS[1] = 0;
+		TYPE_COUNTS[2] = 0;
 		Minecraft mc = Minecraft.getInstance();
 		clientTick = mc.level != null ? (int) mc.level.getGameTime() : 0;
 		active = ON && !GpuBatches.disabled() && !GpuBatches.modelMod();
+		framePipelineReady = active && renderType != null
+				&& InstancedPipelines.ready(InstancedPipelines.pipeline(renderType), ModelMesh.SHADER);
 	}
 
 	/**
@@ -123,11 +164,11 @@ public final class GpuChests {
 		Class<?> cls = be.getClass();
 		int matIdx;
 		if (cls == ChestBlockEntity.class) {
-			matIdx = 0; // REGULAR (or CHRISTMAS)
+			matIdx = 0;
 		} else if (cls == TrappedChestBlockEntity.class) {
-			matIdx = 1; // TRAPPED (or CHRISTMAS)
+			matIdx = 1;
 		} else if (cls == EnderChestBlockEntity.class) {
-			matIdx = 2; // ENDER_CHEST
+			matIdx = 2;
 		} else {
 			return false;
 		}
@@ -140,8 +181,31 @@ public final class GpuChests {
 		double dy = by + 0.5 - camY;
 		double dz = bz + 0.5 - camZ;
 		if (dx * dx + dy * dy + dz * dz >= VIEW_DIST_SQ) {
-			// Out of view distance: vanilla would return null anyway.
 			return true;
+		}
+
+		// Zero-alloc frustum cull: skip chests outside the camera frustum immediately.
+		FrustumAccess frustum = frameFrustum;
+		if (frustum != null) {
+			int vis = frustum.polarium$cubeInFrustum(bx, by, bz, bx + 1.0, by + 1.0, bz + 1.0);
+			if (vis != -2 && vis != -1) {
+				if (EC_SET_OUT_OF_CAMERA != null && CULLABLE_CLASS != null && CULLABLE_CLASS.isInstance(be)) {
+					try {
+						EC_SET_OUT_OF_CAMERA.invokeExact((Object) be, true);
+					} catch (Throwable ignored) {}
+				}
+				return true;
+			}
+		}
+
+		// Respect EntityCulling's background-thread occlusion result (2ns check, zero AABB allocation).
+		if (CULLABLE_CLASS != null && CULLABLE_CLASS.isInstance(be)) {
+			try {
+				EC_SET_OUT_OF_CAMERA.invokeExact((Object) be, false);
+				if ((boolean) EC_IS_CULLED.invokeExact((Object) be) && !(boolean) EC_IS_FORCED_VISIBLE.invokeExact((Object) be)) {
+					return true;
+				}
+			} catch (Throwable ignored) {}
 		}
 
 		// If this chest is open or animating, let vanilla ChestRenderer draw it.
@@ -149,7 +213,7 @@ public final class GpuChests {
 			return false;
 		}
 
-		if (!ensureModels(be, dispatcher)) {
+		if (!framePipelineReady && !ensureModels(be, dispatcher)) {
 			return false;
 		}
 
@@ -160,9 +224,8 @@ public final class GpuChests {
 		if (cache.polarium$chestState() == state) {
 			meta = cache.polarium$chestMeta();
 			if (meta < 0) {
-				return false; // unsupported blockstate (e.g. copper chest)
+				return false;
 			}
-			// Re-validate double-chest partner if it was removed.
 			if (partner != null && partner.isRemoved()) {
 				partner = findPartner(be.getLevel(), pos, state);
 				cache.polarium$chestPartner(partner);
@@ -181,7 +244,6 @@ public final class GpuChests {
 			cache.polarium$chestPartner(partner);
 		}
 
-		// If the other half of a double chest is open, let vanilla animate both halves together.
 		if (partner instanceof LidBlockEntity lid && lid.getOpenNess(partialTick) > 0.0f) {
 			return false;
 		}
@@ -206,8 +268,6 @@ public final class GpuChests {
 			cache.polarium$chestLightTick(clientTick);
 		}
 
-
-
 		int i = count;
 		if (i == posX.length) {
 			int next = i << 1;
@@ -222,6 +282,7 @@ public final class GpuChests {
 		posZ[i] = bz;
 		lights[i] = light;
 		keys[i] = meta;
+		TYPE_COUNTS[(meta >> 2) & 3]++;
 		count = i + 1;
 		return true;
 	}
@@ -239,7 +300,7 @@ public final class GpuChests {
 		}
 	}
 
-	/** Writes all collected closed chests directly into GpuEntities' batch buffers (zero setupAnim, zero matrix math). */
+	/** Writes all collected closed chests directly into GpuEntities' batch buffers (1 batch lookup per chest type). */
 	public static void flush(GpuEntities gpu) {
 		int n = count;
 		count = 0;
@@ -259,6 +320,21 @@ public final class GpuChests {
 				gpu.mesh(cachedModels.select(ChestType.LEFT)),
 				gpu.mesh(cachedModels.select(ChestType.RIGHT))
 			};
+			// Reserve all instances per chest type in at most 3 calls instead of N calls!
+			float[][] outArrs = new float[3][];
+			int[] outPos = new int[3];
+			int[] floatsPer = new int[3];
+			for (int t = 0; t < 3; t++) {
+				int tc = TYPE_COUNTS[t];
+				if (tc > 0) {
+					ModelMesh mesh = meshes[t];
+					InstanceData data = batches.add(renderType, mesh, null, tc);
+					int texels = mesh.texelsPerInstance;
+					outPos[t] = data.reserve(texels * tc) * 4;
+					outArrs[t] = data.array();
+					floatsPer[t] = texels * 4;
+				}
+			}
 			double cx = camX;
 			double cy = camY;
 			double cz = camZ;
@@ -267,13 +343,12 @@ public final class GpuChests {
 				int facingIdx = key & 3;
 				int typeIdx = (key >> 2) & 3;
 				int matIdx = (key >> 4) & 3;
-				ModelMesh mesh = meshes[typeIdx];
 				float[] tpl = TEMPLATES[typeIdx][facingIdx];
 				boolean[] drawn = PART_DRAWN[typeIdx][facingIdx];
 				float[] uv = SPRITE_UVS[matIdx][typeIdx];
-				InstanceData data = batches.add(renderType, mesh, null);
-				int start = data.reserve(mesh.texelsPerInstance) * 4;
-				float[] out = data.array();
+				float[] out = outArrs[typeIdx];
+				int start = outPos[typeIdx];
+				outPos[typeIdx] = start + floatsPer[typeIdx];
 				System.arraycopy(tpl, 0, out, start, tpl.length);
 				int lt = lights[i];
 				out[start + 6] = lt & 0xFFFF;
@@ -318,7 +393,9 @@ public final class GpuChests {
 			templatesBuilt = false;
 		}
 		var pipeline = InstancedPipelines.pipeline(renderType);
-		return InstancedPipelines.ready(pipeline, ModelMesh.SHADER);
+		boolean ready = InstancedPipelines.ready(pipeline, ModelMesh.SHADER);
+		framePipelineReady = ready;
+		return ready;
 	}
 
 	private static void buildTemplates(GpuEntities gpu) {
@@ -362,7 +439,7 @@ public final class GpuChests {
 		templatesBuilt = true;
 		if (!loggedReady) {
 			loggedReady = true;
-			LOG.info("Polarium: closed chests drawn directly on the GPU (retained metadata & closed-pose templates)");
+			LOG.info("Polarium: closed chests drawn directly on the GPU (retained metadata, frustum+occlusion culled, bulk batched)");
 		}
 	}
 
@@ -376,7 +453,6 @@ public final class GpuChests {
 			facing = state.getValue(EnderChestBlock.FACING);
 			typeIdx = 0;
 		} else {
-			// Only standard ChestBlock / TrappedChestBlock (not copper chests with weathering states).
 			if (!(state.getBlock() instanceof ChestBlock) || state.getBlock().getClass() != ChestBlock.class
 					&& state.getBlock().getClass() != net.minecraft.world.level.block.TrappedChestBlock.class) {
 				return -1;
