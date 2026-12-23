@@ -115,6 +115,7 @@
 		"ChestLidTriggerMixin",
 		"ClientLevelChestTickMixin",
 		"SodiumBlockEntityMixin",
+		"GameNarratorMixin",
 		"LeafCullingMixin"
 	],
 	"injectors": {
