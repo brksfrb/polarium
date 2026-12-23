@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * neighbor combining, light recomputation, and PoseStack submission on both
  * Vanilla and Sodium.
  */
-@Mixin(BlockEntityRenderDispatcher.class)
+@Mixin(value = BlockEntityRenderDispatcher.class, priority = 500)
 abstract class BlockEntityRenderDispatcherMixin {
 	@Shadow
 	private Vec3 cameraPos;

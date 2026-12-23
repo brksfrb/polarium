@@ -101,8 +101,11 @@ public final class GpuChests {
 
 	private GpuChests() {}
 
-	/** Called at the start of GameRenderer.extract (render thread). */
-	public static void beginFrame() {
+	/** Called at the start of LevelExtractor.extractVisibleEntities with the exact live camera position. */
+	public static void beginFrame(double cx, double cy, double cz) {
+		camX = cx;
+		camY = cy;
+		camZ = cz;
 		count = 0;
 		Minecraft mc = Minecraft.getInstance();
 		clientTick = mc.level != null ? (int) mc.level.getGameTime() : 0;
@@ -133,9 +136,9 @@ public final class GpuChests {
 		int bx = pos.getX();
 		int by = pos.getY();
 		int bz = pos.getZ();
-		double dx = bx + 0.5 - cameraPos.x();
-		double dy = by + 0.5 - cameraPos.y();
-		double dz = bz + 0.5 - cameraPos.z();
+		double dx = bx + 0.5 - camX;
+		double dy = by + 0.5 - camY;
+		double dz = bz + 0.5 - camZ;
 		if (dx * dx + dy * dy + dz * dz >= VIEW_DIST_SQ) {
 			// Out of view distance: vanilla would return null anyway.
 			return true;
@@ -203,9 +206,7 @@ public final class GpuChests {
 			cache.polarium$chestLightTick(clientTick);
 		}
 
-		camX = cameraPos.x();
-		camY = cameraPos.y();
-		camZ = cameraPos.z();
+
 
 		int i = count;
 		if (i == posX.length) {

@@ -76,6 +76,7 @@ abstract class LevelExtractorMixin {
 		float running = deltaTracker.getGameTimeDeltaPartialTick(true);
 		EntityRenderDispatcher dispatcher = this.levelRenderer.entityRenderDispatcher();
 		GpuTnt.beginFrame(camX, camY, camZ, running, dispatcher);
+		com.arcticlauncher.polarium.gpu.GpuChests.beginFrame(camX, camY, camZ);
 		if (!ParallelExtract.enabled()) {
 			return;
 		}

@@ -17,7 +17,6 @@ abstract class GameRendererExtractMixin {
 		// Before anything of the frame is made: whether a shader pack draws it (GPU drawing pauses for those frames).
 		com.arcticlauncher.polarium.ShaderPacks.frame();
 		com.arcticlauncher.polarium.TntThrottle.onFrameStart();
-		com.arcticlauncher.polarium.gpu.GpuChests.beginFrame();
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.EXTRACT);
 	}
 
