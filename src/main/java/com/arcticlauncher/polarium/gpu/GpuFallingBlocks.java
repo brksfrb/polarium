@@ -144,6 +144,7 @@ public final class GpuFallingBlocks {
 		if (!entry.supported) {
 			return false;
 		}
+		GpuEntityCulling.markVisible(fb);
 		float partialTicks = framePartialTicks;
 		float tx = (float) (Mth.lerp(partialTicks, fb.xo, fb.getX()) - camX) - 0.5f;
 		float ty = (float) (Mth.lerp(partialTicks, fb.yo, fb.getY()) - camY);
