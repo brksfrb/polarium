@@ -104,6 +104,18 @@
 		"ItemStackRenderStateMixin",
 		"ParticleMoveMixin",
 		"QuadParticleRenderStateMixin",
+		"ClientPacketListenerExplosionMixin",
+		"PrimedTntSmokeMixin",
+		"LevelRendererChunkCompileMixin",
+		"BlockEntityChestCacheMixin",
+		"ChestRendererAccess",
+		"BlockEntityRenderDispatcherMixin",
+		"ChestBlockTickerMixin",
+		"EnderChestBlockTickerMixin",
+		"ChestLidTriggerMixin",
+		"ClientLevelChestTickMixin",
+		"SodiumBlockEntityMixin",
+		"GameNarratorMixin",
 		"LeafCullingMixin"
 	],
 	"injectors": {

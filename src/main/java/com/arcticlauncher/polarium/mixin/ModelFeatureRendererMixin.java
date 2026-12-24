@@ -32,6 +32,10 @@ abstract class ModelFeatureRendererMixin implements GpuBatchesHolder, GpuEntitie
 			method = "buildGroup",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/feature/ModelFeatureRenderer;prepareModel(Lnet/minecraft/client/renderer/feature/ModelFeatureRenderer$Submit;)V"))
 	private void polarium$onGpu(ModelFeatureRenderer self, ModelFeatureRenderer.Submit<?> submit, Operation<Void> build) {
+		if (submit.state() == com.arcticlauncher.polarium.gpu.GpuChests.SENTINEL_STATE) {
+			com.arcticlauncher.polarium.gpu.GpuChests.flush(polarium$gpu);
+			return;
+		}
 		if (!polarium$gpu.capture(submit)) {
 			build.call(self, submit);
 		}

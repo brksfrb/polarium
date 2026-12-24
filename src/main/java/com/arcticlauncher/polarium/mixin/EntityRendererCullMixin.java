@@ -36,7 +36,7 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 	@Shadow
 	protected abstract boolean affectedByCulling(T entity);
 
-	//#if MC >= 26.4
+	//#if MC >= 26.3
 	@Shadow
 	protected abstract AABB getBoundingBoxForCulling(T entity, float partialTick);
 	//#else
@@ -66,7 +66,7 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 	}
 
 	@SuppressWarnings({"unchecked", "rawtypes"})
-	//#if MC >= 26.4
+	//#if MC >= 26.3
 	@WrapMethod(method = "shouldRender")
 	private boolean polarium$shouldRenderZeroAlloc(T entity, Frustum frustum, double camX, double camY, double camZ,
 			float partialTick, Operation<Boolean> original) {
@@ -87,7 +87,7 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 		if (!this.affectedByCulling(entity)) {
 			return true;
 		}
-		//#if MC >= 26.4
+		//#if MC >= 26.3
 		AABB raw = this.getBoundingBoxForCulling(entity, partialTick);
 		//#else
 		AABB raw = this.getBoundingBoxForCulling(entity);
@@ -120,7 +120,7 @@ abstract class EntityRendererCullMixin<T extends Entity, S extends EntityRenderS
 			Entity holder = leashable.getLeashHolder();
 			if (holder != null) {
 				EntityRenderer holderRenderer = this.entityRenderDispatcher.getRenderer(holder);
-				//#if MC >= 26.4
+				//#if MC >= 26.3
 				AABB holderBox = ((EntityRendererCullMixin) (Object) holderRenderer).getBoundingBoxForCulling(holder, partialTick);
 				//#else
 				AABB holderBox = ((EntityRendererCullMixin) (Object) holderRenderer).getBoundingBoxForCulling(holder);

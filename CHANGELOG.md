@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Minecraft 26.2 to 26.4: with Iris installed and no shader pack on, GPU
+  drawing (entities, items, blocks, name tags, and multi-draw terrain) now stays
+  on (before, having Iris installed turned it off for the whole session).
+  Turning a shader pack on pauses it from the next frame and turning the pack
+  off brings it back, with no restart; the in-game notice only appears while a
+  pack is on and says GPU drawing is paused. Iris is asked through its API
+  (`isShaderPackInUse`) once a frame; if it can't be asked, entity models stay
+  on the game's renderer as before. Nothing changes without Iris. The late join
+  of entity states follows the same switch.
 - **Async Logger** (all versions, 1.8.9 to 26.4): console and `latest.log` writing moves off the game thread. Polarium wraps the Log4j2 appenders of the root logger (and of loggers with their own appenders and additivity off) in a bounded background queue, installed in the `preLaunch` entrypoint so mod loading is covered. ERROR, FATAL and any event with a stack trace are written to the real appenders before the logging call returns, after everything queued before them, so crash logs are never lost or reordered; the queue is flushed on JVM shutdown. INFO/WARN/DEBUG/TRACE never block the game thread: they are copied and queued, and when the queue is full the line is dropped and counted (a count is printed to stderr on shutdown), never written by the caller. Only the synchronous ERROR/FATAL/stack-trace path waits, and only for an appender that is busy right now. Appenders added to the root logger after install (e.g. by another mod) stay synchronous, and a full Log4j configuration reload drops the wrapping (logging is synchronous again). Trailing queued INFO/WARN lines can be lost if Log4j stops the appenders before Polarium's shutdown drain runs. Does nothing if Log4j's `AsyncAppender`, async loggers or another async logger mod are already in place. Works on Log4j 2.0-beta9 (1.8.9) through 2.24+. Off with `-Dpolarium.asyncLogger=false`; `-Dpolarium.asyncLogger.queueSize=N` (default 4096). No mixins, no network.
 - **Smart leaf culling** (Minecraft 26.1.2 to 26.4, Fancy and Fabulous leaves): faces between two leaf blocks are skipped when they're deep inside the foliage (the leaf and the blocks behind it, up to the leaf depth, are all leaves or opaque full cubes), so jungles and mangroves draw much less hidden geometry while the outer layers keep every face. `-Dpolarium.smartLeaves=false` turns it off; `-Dpolarium.leafCullingDepth=1..4` (default 2) sets how many outer layers keep their faces. Fast leaves, faces towards air or other blocks, and everything that isn't a leaf are unchanged. Off (and logged once) with Sodium or Iris, which mesh the terrain themselves, and with another leaf-culling mod.
 - Minecraft 26.1.2 to 26.4: no more endless freeze when another mod's code gets stuck while Polarium makes entity render states on its helper threads (crash 1061, also 952, 957 and 1046: the render thread waited in `Workers.join` forever).

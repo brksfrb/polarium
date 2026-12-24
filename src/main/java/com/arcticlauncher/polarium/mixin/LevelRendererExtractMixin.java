@@ -61,6 +61,7 @@ abstract class LevelRendererExtractMixin {
 
 	@Inject(method = "extractVisibleEntities", at = @At("HEAD"), cancellable = true)
 	private void polarium$parallel(Camera camera, Frustum frustum, DeltaTracker deltaTracker, LevelRenderState output, CallbackInfo ci) {
+		com.arcticlauncher.polarium.TntThrottle.onFrameStart();
 		if (!ParallelExtract.enabled()) {
 			return;
 		}

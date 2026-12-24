@@ -69,9 +69,14 @@ Polarium.
 
 Polarium looks at what other mods change before taking anything over:
 
-- With a shaders mod (Iris, Oculus) or a mod that changes entity models
-  (Entity Model Features, Figura) installed, entity models stay on the game's
-  renderer; the rest still applies. A notice in game says so once it's loaded.
+- With a mod that changes entity models (Entity Model Features, Figura)
+  installed, entity models stay on the game's renderer; the rest still
+  applies. A notice in game says so once it's loaded.
+- With a shaders mod (Iris) installed, GPU drawing stays on while no shader
+  pack is on. Turning a pack on pauses it from the next frame (the pack draws
+  entities with its own programs; a notice says so) and turning the pack off
+  brings it back, with no restart. Whether it could stay on under a pack:
+  [docs/gpu-drawing-with-shaders.md](docs/gpu-drawing-with-shaders.md).
 - Another mod hooking how player render states are made each frame turns
   kept states off (logged), unless Polarium knows the hook. Mods can do their
   per-frame work themselves through a `polarium:light_state` entrypoint (a

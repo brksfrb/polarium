@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import com.arcticlauncher.polarium.ShaderPacks;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -46,8 +47,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class GpuBatches implements GpuFeature {
 	private static final Logger LOG = LoggerFactory.getLogger("Polarium");
-	/** Shaders mods replace the entity pipelines with their own; leave them to it. */
-	private static final boolean SHADER_MOD = loaded("iris", "oculus");
 	/** Mods that change entity models themselves (animated or custom models); leave them to it. */
 	private static final boolean MODEL_MOD = loaded("entity_model_features", "figura");
 	/** Meshes unused for this many frames are freed (models from a resource reload, say). */
@@ -55,7 +54,8 @@ public final class GpuBatches implements GpuFeature {
 	private static final int BASE_SLOTS = 3;
 	private static final int MAX_SLOTS = 6;
 	private final FrameFences fences = new FrameFences(BASE_SLOTS, MAX_SLOTS);
-	private static volatile boolean disabled = SHADER_MOD || MODEL_MOD;
+	/** Off for the session: a model mod is installed, or the GPU path failed. A shader pack only pauses it (ShaderPacks). */
+	private static volatile boolean disabled = MODEL_MOD;
 	private static boolean announced;
 
 	private final Runnable evictIdleMeshes;
@@ -111,12 +111,14 @@ public final class GpuBatches implements GpuFeature {
 		this.afterFrame = task;
 	}
 
+	/** Off, or paused while a shader pack is on (as decided at the frame's start). */
 	static boolean disabled() {
-		return disabled;
+		return disabled || ShaderPacks.paused();
 	}
 
-	static boolean shaderMod() {
-		return SHADER_MOD;
+	/** {@link #disabled}, asking the shaders mod again: before drawing what the frame took. */
+	static boolean disabledNow() {
+		return disabled || ShaderPacks.pausedNow();
 	}
 
 	static boolean modelMod() {
@@ -129,7 +131,7 @@ public final class GpuBatches implements GpuFeature {
 
 	/** True when a group is being prepared and the GPU path is on. */
 	boolean preparing() {
-		return current != null && !disabled;
+		return current != null && !disabled();
 	}
 
 	/** The game is about to prepare a group of model submits. */
@@ -374,7 +376,7 @@ public final class GpuBatches implements GpuFeature {
 			return;
 		}
 		//#endif
-		if (uploaded || groups.stream().allMatch(List::isEmpty)) {
+		if (uploaded || groups.stream().allMatch(List::isEmpty) || disabledNow()) {
 			return;
 		}
 		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.CROWD_LAYOUT);
@@ -749,6 +751,13 @@ public final class GpuBatches implements GpuFeature {
 		}
 		activeSlot = -1;
 		afterFrame.run();
+		if (ShaderPacks.paused()) {
+			// Nothing is drawn from them while a shader pack is on; made again when it's off.
+			for (int slot = 0; slot < MAX_SLOTS; slot++) {
+				instanceBuffers[slot] = closed(instanceBuffers[slot]);
+				drawBuffers[slot] = closed(drawBuffers[slot]);
+			}
+		}
 		groups.clear();
 		prepared.clear();
 		current = null;
@@ -798,18 +807,21 @@ public final class GpuBatches implements GpuFeature {
 	public static void announce() {
 		if (!announced) {
 			announced = true;
-			LOG.info(SHADER_MOD ? "Polarium: a shaders mod is installed; entity models stay on the game's renderer"
+			LOG.info(ShaderPacks.cantAsk() ? "Polarium: a shaders mod is installed; entity models stay on the game's renderer"
+					: ShaderPacks.installed() && !MODEL_MOD
+					? "Polarium: a shaders mod is installed; entity models are drawn on the GPU while no shader pack is on"
 					: MODEL_MOD ? "Polarium: a mod that changes entity models is installed; they stay on the game's renderer"
 					: "Polarium: entity models drawn on the GPU");
 		}
 	}
 
 	/**
-	 * The mod that keeps entity models off the GPU, by its name (null: none).
-	 * Shown to the player once (see StepAsideNoticeMixin).
+	 * The mod that keeps entity models off the GPU for the whole session, by
+	 * its name (null: none). Shown to the player once (see StepAsideNoticeMixin).
+	 * A shaders mod isn't one: it only pauses the GPU path while a pack is on.
 	 */
 	public static @Nullable String steppedAsideFor() {
-		for (String id : SHADER_MOD ? new String[] {"iris", "oculus"} : MODEL_MOD ? new String[] {"entity_model_features", "figura"} : new String[0]) {
+		for (String id : MODEL_MOD ? new String[] {"entity_model_features", "figura"} : new String[0]) {
 			var mod = FabricLoader.getInstance().getModContainer(id);
 			if (mod.isPresent()) {
 				return mod.get().getMetadata().getName();

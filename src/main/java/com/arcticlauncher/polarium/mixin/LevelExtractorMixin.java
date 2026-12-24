@@ -2,6 +2,10 @@
 package com.arcticlauncher.polarium.mixin;
 
 import com.arcticlauncher.polarium.ParallelExtract;
+import com.arcticlauncher.polarium.gpu.GpuFallingBlocks;
+import com.arcticlauncher.polarium.gpu.GpuTnt;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Camera;
@@ -18,6 +22,8 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.world.TickRateManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -31,12 +37,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * over threads: which entities are visible, then their render states, are
  * worked out on several threads (only for renderers known to be safe, see
  * {@link ParallelExtract}); everything with side effects stays on this
- * thread, and states are added in the game's order. With few entities, or when Polarium has stepped aside,
- * the game's own code runs.
- *
- * Applied after other mods' hooks (a priority above the default 1000): their
- * callbacks at the head of extractVisibleEntities run before this one takes
- * the method over (entity culling records the frame's frustum there).
+ * thread, and states are added in the game's order. Also routes visible
+ * {@link PrimedTnt} straight to {@link GpuTnt} on both paths (zero cap, one
+ * instanced GPU draw call).
  */
 @Mixin(value = LevelExtractor.class, priority = 1500)
 abstract class LevelExtractorMixin {
@@ -68,14 +71,19 @@ abstract class LevelExtractorMixin {
 
 	@Inject(method = "extractVisibleEntities", at = @At("HEAD"), cancellable = true)
 	private void polarium$parallel(Camera camera, Frustum frustum, DeltaTracker deltaTracker, LevelRenderState output, CallbackInfo ci) {
-		if (!ParallelExtract.enabled()) {
-			return;
-		}
-		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.EXTRACT_ENTITIES);
 		Vec3 cameraPos = camera.position();
 		double camX = cameraPos.x();
 		double camY = cameraPos.y();
 		double camZ = cameraPos.z();
+		float running = deltaTracker.getGameTimeDeltaPartialTick(true);
+		EntityRenderDispatcher dispatcher = this.levelRenderer.entityRenderDispatcher();
+		GpuTnt.beginFrame(camX, camY, camZ, running, dispatcher);
+		GpuFallingBlocks.beginFrame(camX, camY, camZ, running, dispatcher);
+		com.arcticlauncher.polarium.gpu.GpuChests.beginFrame(camX, camY, camZ, frustum);
+		if (!ParallelExtract.enabled()) {
+			return;
+		}
+		com.arcticlauncher.polarium.Timeline.start(com.arcticlauncher.polarium.Timeline.Step.EXTRACT_ENTITIES);
 		TickRateManager tickRateManager = this.minecraft.level.tickRateManager();
 		Entity.setViewScale(
 				Math.clamp(this.minecraft.options.getEffectiveRenderDistance() / 8.0, 1.0, 2.5) * this.minecraft.options.entityDistanceScaling().get());
@@ -85,9 +93,7 @@ abstract class LevelExtractorMixin {
 			all.add(entity);
 		}
 		com.arcticlauncher.polarium.Workers.load(all.size());
-		EntityRenderDispatcher dispatcher = this.levelRenderer.entityRenderDispatcher();
 		// The same for every entity but those the tick rate freezes.
-		float running = deltaTracker.getGameTimeDeltaPartialTick(true);
 		float frozen = deltaTracker.getGameTimeDeltaPartialTick(false);
 		Entity cameraEntity = camera.entity();
 		boolean detached = camera.isDetached();
@@ -96,9 +102,14 @@ abstract class LevelExtractorMixin {
 		// 26.3 checks each entity at its own partial tick, and lets a section's fade-in decide too.
 		long chunkFadeDuration = net.minecraft.util.Util.toMillis(this.minecraft.options.chunkSectionFadeInTime().get());
 		ParallelExtract.extractLevel(all, dispatcher,
-				e -> this.isEntityVisible(e, frustum, camX, camY, camZ, tickRateManager.isEntityFrozen(e) ? frozen : running, chunkFadeDuration),
+				e -> this.isEntityVisible(e, frustum, camX, camY, camZ, tickRateManager.isEntityFrozen(e) ? frozen : running, chunkFadeDuration)
+						&& !(e.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) e))
+						&& !(e.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) e)),
 		//#else
-		ParallelExtract.extractLevel(all, dispatcher, e -> this.isEntityVisible(e, frustum, camX, camY, camZ),
+		ParallelExtract.extractLevel(all, dispatcher,
+				e -> this.isEntityVisible(e, frustum, camX, camY, camZ)
+						&& !(e.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) e))
+						&& !(e.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) e)),
 		//#endif
 				// The game's camera rules: not the camera's own entity in first person (unless asleep), no other local player.
 				e -> (e != cameraEntity || detached || sleeping) && (!(e instanceof LocalPlayer) || cameraEntity == e),
@@ -108,5 +119,32 @@ abstract class LevelExtractorMixin {
 		com.arcticlauncher.polarium.Timeline.end(com.arcticlauncher.polarium.Timeline.Step.EXTRACT_ENTITIES);
 		ci.cancel();
 	}
+
+	/** When ParallelExtract is off (e.g. with Sodium/Fabric API), still route visible PrimedTnt directly to GpuTnt. */
+	//#if MC >= 26.3
+	@WrapOperation(method = "extractVisibleEntities",
+			at = @At(value = "INVOKE",
+					target = "Lnet/minecraft/client/renderer/extract/LevelExtractor;isEntityVisible(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDDFJ)Z"))
+	private boolean polarium$takeTnt263(LevelExtractor self, Entity entity, Frustum frustum, double camX, double camY, double camZ,
+			float partialTicks, long chunkFadeDuration, Operation<Boolean> original) {
+		if (!original.call(self, entity, frustum, camX, camY, camZ, partialTicks, chunkFadeDuration)) {
+			return false;
+		}
+		return !(entity.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) entity))
+				&& !(entity.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) entity));
+	}
+	//#else
+	@WrapOperation(method = "extractVisibleEntities",
+			at = @At(value = "INVOKE",
+					target = "Lnet/minecraft/client/renderer/extract/LevelExtractor;isEntityVisible(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDD)Z"))
+	private boolean polarium$takeTnt(LevelExtractor self, Entity entity, Frustum frustum, double camX, double camY, double camZ,
+			Operation<Boolean> original) {
+		if (!original.call(self, entity, frustum, camX, camY, camZ)) {
+			return false;
+		}
+		return !(entity.getClass() == PrimedTnt.class && GpuTnt.tryCollect((PrimedTnt) entity))
+				&& !(entity.getClass() == FallingBlockEntity.class && GpuFallingBlocks.tryCollect((FallingBlockEntity) entity));
+	}
+	//#endif
 }
 //#endif
