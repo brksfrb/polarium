@@ -49,8 +49,8 @@ Players walking about with their own skins, armor, held items and name tags, all
 | --- | --- | --- |
 | 26.4, 26.3 | 0.16.9+ | everything but GPU name tags (name tags are drawn the game's way) |
 | 26.2 | 0.16.9+ | everything |
-| 26.1.2 | 0.16.9+ | the CPU side (parallel ticks and render states, kept states); the GPU path is being ported |
-| 1.21.11, 1.16.5 | 0.16.9+ | ZIP resource packs and datapacks |
+| 26.1.2, 1.21.11 | 0.16.9+ | the CPU side (parallel ticks and render states, kept states), smart leaf culling; the GPU path is being ported |
+| 1.16.5 | 0.16.9+ | ZIP resource packs and datapacks |
 | 1.12.2 | Legacy Fabric | ZIP resource packs |
 | 1.8.9 | Legacy Fabric | ZIP resource packs, legacy renderer optimizations, and fixes for the mouse delay, the resource pack path exploit and keys held while a screen closes |
 
@@ -86,7 +86,7 @@ Polarium looks at what other mods change before taking anything over:
   arms and legs.
 - Mod layers on players (capes, 3D skin layers) are drawn by the game, the
   game's way; the rest of the player still goes the GPU path.
-- Smart leaf culling (Fancy and Fabulous leaves; Minecraft 26.1.2 to 26.4):
+- Smart leaf culling (Fancy and Fabulous leaves; Minecraft 1.21.11 and 26.1.2 to 26.4):
   the game draws every face between two leaf blocks, which is a lot of
   hidden geometry in jungles and mangroves. Polarium skips a leaf's face
   towards another leaf when that leaf and the blocks behind it, up to the
@@ -114,12 +114,13 @@ time goes.
 ./gradlew build                                  # Minecraft 26.2
 ./gradlew build -Pminecraft_version=26.4
 ./gradlew build -Pminecraft_version=26.1.2
+./gradlew build -Pminecraft_version=1.21.11
 ./gradlew -p legacy build -Pminecraft_version=1.8.9
 ```
 
 The jar lands in `build/libs/`. Code that differs between Minecraft versions
 sits in `//#if MC >= 26.2 … //#else … //#endif` blocks, resolved at build time.
-`python mixcheck.py 26.4 26.3 26.2 26.1.2` checks every mixin target against those
+`python mixcheck.py 26.4 26.3 26.2 26.1.2 1.21.11` checks every mixin target against those
 versions without starting the game.
 
 ## License

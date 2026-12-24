@@ -17,11 +17,16 @@ import org.jspecify.annotations.Nullable;
  * the answer is the same empty list.
  */
 public final class CollidableEntities {
+	// Looked up by name: the running game's names (see RuntimeNames).
+	private static final String BE_COLLIDED = RuntimeNames.method("canBeCollidedWith", "net.minecraft.class_1297", "method_30948",
+			"(Lnet/minecraft/class_1297;)Z");
+	private static final String COLLIDE_WITH = RuntimeNames.method("canCollideWith", "net.minecraft.class_1297", "method_30949",
+			"(Lnet/minecraft/class_1297;)Z");
 	private static final ClassValue<Boolean> OVERRIDES_BE_COLLIDED = new ClassValue<>() {
 		@Override
 		protected Boolean computeValue(Class<?> type) {
 			try {
-				return type.getMethod("canBeCollidedWith", Entity.class).getDeclaringClass() != Entity.class;
+				return type.getMethod(BE_COLLIDED, Entity.class).getDeclaringClass() != Entity.class;
 			} catch (ReflectiveOperationException | LinkageError e) {
 				// Can't tell: assume it may.
 				return true;
@@ -32,7 +37,7 @@ public final class CollidableEntities {
 		@Override
 		protected Boolean computeValue(Class<?> type) {
 			try {
-				return type.getMethod("canCollideWith", Entity.class).getDeclaringClass() != Entity.class;
+				return type.getMethod(COLLIDE_WITH, Entity.class).getDeclaringClass() != Entity.class;
 			} catch (ReflectiveOperationException | LinkageError e) {
 				// Can't tell: assume it may.
 				return true;

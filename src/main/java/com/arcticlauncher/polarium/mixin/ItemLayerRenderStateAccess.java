@@ -22,17 +22,28 @@ public interface ItemLayerRenderStateAccess {
 	List<BakedQuad> polarium$quads();
 	//#endif
 
+	//#if MC >= 26.1
 	@Accessor("itemTransform")
+	//#else
+	@Accessor("transform")
+	//#endif
 	ItemTransform polarium$itemTransform();
 
+	//#if MC >= 26.1
 	@Accessor("localTransform")
 	Matrix4f polarium$localTransform();
+	//#endif
 
 	@Accessor("foilType")
 	ItemStackRenderState.FoilType polarium$foilType();
 
+	//#if MC >= 26.1
 	@Accessor("tintLayers")
 	@Nullable IntList polarium$tintLayers();
+	//#else
+	@Accessor("tintLayers")
+	int @Nullable [] polarium$tintLayers();
+	//#endif
 
 	@Accessor("specialRenderer")
 	@Nullable SpecialModelRenderer<Object> polarium$specialRenderer();

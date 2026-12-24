@@ -56,8 +56,8 @@ No Fabric API needed. Client-side only: works on any server.
 
 ## Versions
 
-Minecraft 26.2 (everything) and 26.1.2 (multi-threaded ticks and render
-states; the GPU path is being ported). More versions are coming.
+Minecraft 26.2 (everything) and 26.1.2 and 1.21.11 (multi-threaded ticks and
+render states; the GPU path is being ported). More versions are coming.
 
 ## Something looks wrong?
 

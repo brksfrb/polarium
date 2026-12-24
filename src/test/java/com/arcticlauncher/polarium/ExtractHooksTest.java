@@ -208,6 +208,9 @@ class ExtractHooksTest {
 	/** Polarium's own mixins, as compiled: a submit-only hook passes, an extraction hook doesn't. */
 	@Test
 	void realMixinBytecode() throws IOException {
+		// These mixins are built for 26.2 and later only (1.21.11 has no GPU drawing).
+		org.junit.jupiter.api.Assumptions.assumeTrue(ExtractHooksTest.class.getClassLoader()
+				.getResource("com/arcticlauncher/polarium/mixin/LivingEntityRendererCrowdMixin.class") != null);
 		assertTrue(ExtractHooks.drawOnly(read("com/arcticlauncher/polarium/mixin/LivingEntityRendererCrowdMixin.class")));
 		assertTrue(ExtractHooks.drawOnly(read("com/arcticlauncher/polarium/mixin/ItemInHandLayerMixin.class")));
 		assertFalse(ExtractHooks.drawOnly(read("com/arcticlauncher/polarium/mixin/LevelExtractorMixin.class")));

@@ -1,4 +1,4 @@
-//#if MC >= 26.1 && MC < 26.3
+//#if MC >= 1.21.11 && MC < 26.3
 package com.arcticlauncher.polarium;
 
 import java.util.List;

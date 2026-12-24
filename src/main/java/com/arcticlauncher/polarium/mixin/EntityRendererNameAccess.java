@@ -11,6 +11,10 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 /** The renderer's name tag submission (players add their score line). */
 @Mixin(EntityRenderer.class)
 public interface EntityRendererNameAccess {
+	//#if MC >= 26.1
 	@Invoker("submitNameDisplay")
+	//#else
+	@Invoker("submitNameTag")
+	//#endif
 	void polarium$submitNameDisplay(EntityRenderState state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState camera);
 }

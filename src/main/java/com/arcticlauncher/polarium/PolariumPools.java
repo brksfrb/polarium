@@ -1,4 +1,4 @@
-//#if MC >= 26.1
+//#if MC >= 1.21.11
 package com.arcticlauncher.polarium;
 
 import it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue;

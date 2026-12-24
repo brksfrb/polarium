@@ -9,7 +9,7 @@ plugins {
 // in //#if MC >= 26.1 … //#else … //#endif blocks (see preprocess below).
 def mc = project.minecraft_version
 // These backports build the pack optimization without the 26.x renderer.
-def packOnly = mc in ['1.16.5', '1.21.11']
+def packOnly = mc in ['1.16.5']
 
 /** Minecraft version as numbers, for comparing (26.1.2 → [26, 1, 2]). */
 def parseVersion = { String v -> v.tokenize('.').collect { it as int } }
@@ -131,6 +131,17 @@ if (atLeast('26.4')) {
 	renames.remove('com.mojang.blaze3d.vertex.VertexFormat')
 }
 
+// 26.1 moved these out of the packages 1.21.11 still has them in.
+if (!atLeast('26.1')) {
+	renames += [
+			'net.minecraft.client.renderer.block.BlockAndTintGetter'      : 'net.minecraft.world.level.BlockAndTintGetter',
+			'net.minecraft.client.renderer.state.level.CameraRenderState' : 'net.minecraft.client.renderer.state.CameraRenderState',
+			'net.minecraft.client.renderer.state.level.LevelRenderState'  : 'net.minecraft.client.renderer.state.LevelRenderState',
+			'net.minecraft.client.resources.model.cuboid.ItemTransform'   : 'net.minecraft.client.renderer.block.model.ItemTransform',
+			'net.minecraft.client.resources.model.geometry.BakedQuad'     : 'net.minecraft.client.renderer.block.model.BakedQuad',
+	]
+}
+
 /** Whole names only: GpuBuffer must not catch GpuBufferSlice. Mixin targets name them as paths (a/b/C) too. */
 def applyRenames = { String text ->
 	def both = renames + renames.findAll { k, v -> !k.endsWith('@') }.collectEntries { k, v -> [(k.replace('.', '/')): v.replace('.', '/')] }
@@ -247,8 +258,10 @@ processResources {
 	}
 }
 
-// Unit tests, for the parts that run without the game (src/test/java: 26.2 and later sources).
-if (atLeast('26.2') && !packOnly) {
+// Unit tests, for the parts that run without the game (src/test/java: 26.2 and later sources; on 1.21.11
+// the ones whose code it builds too: no GPU drawing there).
+def cpuOnlyTests = mc == '1.21.11'
+if ((atLeast('26.2') || cpuOnlyTests) && !packOnly) {
 	dependencies {
 		testImplementation platform('org.junit:junit-bom:5.11.4')
 		testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -256,6 +269,9 @@ if (atLeast('26.2') && !packOnly) {
 	}
 	if (atLeast('26.4')) {
 		sourceSets.test.java.exclude('**/ScissorKeyTest.java')
+	}
+	if (cpuOnlyTests) {
+		sourceSets.test.java.exclude('**/gpu/**')
 	}
 	tasks.named('test') {
 		useJUnitPlatform()

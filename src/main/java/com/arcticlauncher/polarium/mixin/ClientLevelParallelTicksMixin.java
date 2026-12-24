@@ -65,7 +65,12 @@ abstract class ClientLevelParallelTicksMixin {
 	 * tick, it saw its own mark and gave every visible player the light tick
 	 * (no walk animation, no body turn: legs still or racing, heads spinning).
 	 */
+	// 1.21.11 has no Mojang name for the lambda: its intermediary one.
+	//#if MC >= 26.1
 	@WrapOperation(method = "lambda$tickEntities$0",
+	//#else
+	@WrapOperation(method = "method_32124",
+	//#endif
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;guardEntityTick(Ljava/util/function/Consumer;Lnet/minecraft/world/entity/Entity;)V"))
 	private void polarium$setAside(ClientLevel level, java.util.function.Consumer<Entity> tick, Entity entity, Operation<Void> guarded) {
 		if (entity.getClass() == net.minecraft.world.entity.item.PrimedTnt.class) {

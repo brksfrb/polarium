@@ -63,6 +63,8 @@
 		"LivingEntityRendererAccess",
 		"PlayerModelAccess",
 		"ItemModelResolverLockMixin",
+		"CompositeModelAccess",
+		"SelectItemModelAccess",
 		"ItemInHandLayerMixin",
 		"LevelRendererCrowdMixin",
 		"ItemStackRenderStateAccess",
