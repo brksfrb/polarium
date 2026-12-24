@@ -116,6 +116,7 @@
 		"ClientLevelChestTickMixin",
 		"SodiumBlockEntityMixin",
 		"GameNarratorMixin",
+		"SoundEngineExecutorPollMixin",
 		"LeafCullingMixin"
 	],
 	"injectors": {
