@@ -94,6 +94,7 @@ public final class GpuTnt {
 				|| (tnt.hasCustomName() && tnt.isCustomNameVisible())) {
 			return false;
 		}
+		GpuEntityCulling.markVisible(tnt);
 		float partialTicks = framePartialTicks;
 		float fuse = (float) tnt.getFuse() - partialTicks + 1.0f;
 		float s = 1.0f;
