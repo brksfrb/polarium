@@ -26,6 +26,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ModelBlockRenderer.class)
 abstract class LeafCullingMixin {
+	//#if MC >= 26.1
 	@Shadow
 	@Final
 	private boolean cull;
@@ -34,8 +35,15 @@ abstract class LeafCullingMixin {
 	@Inject(method = "shouldRenderFace", at = @At("RETURN"), cancellable = true, require = 0)
 	private void polarium$smartLeaves(BlockAndTintGetter level, BlockState state, Direction direction, BlockPos pos,
 			CallbackInfoReturnable<Boolean> cir) {
+		boolean cull = this.cull;
+	//#else
+	// 1.21.11: a static method, handed the mesher's cull flag.
+	@Inject(method = "shouldRenderFace", at = @At("RETURN"), cancellable = true, require = 0)
+	private static void polarium$smartLeaves(BlockAndTintGetter level, BlockState state, boolean cull, Direction direction, BlockPos pos,
+			CallbackInfoReturnable<Boolean> cir) {
+	//#endif
 		// Only the section mesher's block copy (not item or moving-block drawing), and only faces the game draws.
-		if (!cir.getReturnValueZ() || !this.cull || !(state.getBlock() instanceof LeavesBlock) || !(level instanceof RenderSectionRegion)) {
+		if (!cir.getReturnValueZ() || !cull || !(state.getBlock() instanceof LeavesBlock) || !(level instanceof RenderSectionRegion)) {
 			return;
 		}
 		int dx = direction.getStepX();

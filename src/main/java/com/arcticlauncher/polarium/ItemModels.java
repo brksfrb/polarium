@@ -1,4 +1,4 @@
-//#if MC >= 26.1
+//#if MC >= 1.21.11
 package com.arcticlauncher.polarium;
 
 import java.lang.reflect.Field;
@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.item.CompositeModel;
-import net.minecraft.client.renderer.item.CuboidItemModelWrapper;
 import net.minecraft.client.renderer.item.EmptyModel;
 import net.minecraft.client.renderer.item.ItemModel;
 import net.minecraft.client.renderer.item.MissingItemModel;
@@ -85,21 +84,26 @@ public final class ItemModels {
 		if (depth > DEPTH) {
 			return false;
 		}
-		if (model instanceof CuboidItemModelWrapper || model instanceof SpecialModelWrapper<?> || model instanceof EmptyModel
-				|| model instanceof MissingItemModel) {
+		// The plain model: 26.1 renamed it.
+		//#if MC >= 26.1
+		if (model instanceof net.minecraft.client.renderer.item.CuboidItemModelWrapper
+		//#else
+		if (model instanceof net.minecraft.client.renderer.item.BlockModelWrapper
+		//#endif
+				|| model instanceof SpecialModelWrapper<?> || model instanceof EmptyModel || model instanceof MissingItemModel) {
 			return true;
 		}
 		try {
 			if (model instanceof CompositeModel) {
-				return all(field(CompositeModel.class, "models").get(model), depth);
+				return all(((com.arcticlauncher.polarium.mixin.CompositeModelAccess) model).polarium$models(), depth);
 			}
 			if (model instanceof SelectItemModel<?>) {
-				Object property = field(SelectItemModel.class, "property").get(model);
+				Object property = ((com.arcticlauncher.polarium.mixin.SelectItemModelAccess) model).polarium$property();
 				if (property instanceof net.minecraft.client.renderer.item.properties.select.LocalTime) {
 					return false;
 				}
 				// The models it chooses between, wherever the selector keeps them.
-				Object selector = field(SelectItemModel.class, "models").get(model);
+				Object selector = ((com.arcticlauncher.polarium.mixin.SelectItemModelAccess) model).polarium$models();
 				boolean any = false;
 				for (Class<?> c = selector.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
 					for (Field f : c.getDeclaredFields()) {
@@ -144,12 +148,6 @@ public final class ItemModels {
 			}
 		}
 		return true;
-	}
-
-	private static Field field(Class<?> type, String name) throws NoSuchFieldException {
-		Field f = type.getDeclaredField(name);
-		f.setAccessible(true);
-		return f;
 	}
 }
 //#endif
