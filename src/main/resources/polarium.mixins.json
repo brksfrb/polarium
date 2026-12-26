@@ -117,6 +117,7 @@
 		"SodiumBlockEntityMixin",
 		"GameNarratorMixin",
 		"SoundEngineExecutorPollMixin",
+		"LevelLoadingScreenMapMixin",
 		"LeafCullingMixin"
 	],
 	"injectors": {
