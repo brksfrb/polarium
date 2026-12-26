@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Minecraft 26.1.2 to 26.4: no more multi-second freeze on the loading screen with a very large view distance (crash 1230, C2ME uncapped view distance: 31 s on the render thread). The chunk map drew one fill per chunk, and the game's GUI render state is quadratic in the number of elements. Polarium now draws the same map as a few rectangles (neighbouring chunks of the same color are joined, rows with the same runs are stacked), pixel for pixel the same picture, the red center marker included. The debug overlay's chunk map (cells with gaps) is left to the game. 1.21.11 is not covered: its jar ships only the pack ZIP and logger parts.
 - Minecraft 26.2 to 26.4: with Iris installed and no shader pack on, GPU
   drawing (entities, items, blocks, name tags, and multi-draw terrain) now stays
   on (before, having Iris installed turned it off for the whole session).
