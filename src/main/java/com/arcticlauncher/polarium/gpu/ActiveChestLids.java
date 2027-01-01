@@ -1,9 +1,9 @@
 //#if MC >= 26.2
 package com.arcticlauncher.polarium.gpu;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
-import java.util.Map;
+import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -27,7 +27,10 @@ import org.jspecify.annotations.Nullable;
  */
 public final class ActiveChestLids {
 	private static final boolean ON = !"false".equals(System.getProperty("polarium.sleepChests"));
+	private static final Object LOCK = new Object();
 	private static final IdentityHashMap<BlockEntity, Boolean> ACTIVE = new IdentityHashMap<>();
+	private static final List<BlockEntity> SNAPSHOT = new ArrayList<>();
+	private static volatile boolean anyActive;
 	private static @Nullable ClientLevel lastLevel;
 
 	private ActiveChestLids() {}
@@ -37,45 +40,60 @@ public final class ActiveChestLids {
 	}
 
 	public static boolean isEmpty() {
-		return ACTIVE.isEmpty();
+		return !anyActive;
 	}
 
 	public static boolean isActive(BlockEntity be) {
-		return !ACTIVE.isEmpty() && ACTIVE.containsKey(be);
+		if (!anyActive) {
+			return false;
+		}
+		synchronized (LOCK) {
+			return ACTIVE.containsKey(be);
+		}
 	}
 
 	public static void wake(BlockEntity be, boolean shouldBeOpen) {
 		if (!ON) {
 			return;
 		}
-		if (shouldBeOpen || ACTIVE.containsKey(be)) {
-			ACTIVE.put(be, Boolean.valueOf(shouldBeOpen));
+		synchronized (LOCK) {
+			if (shouldBeOpen || ACTIVE.containsKey(be)) {
+				ACTIVE.put(be, Boolean.valueOf(shouldBeOpen));
+				anyActive = true;
+			}
 		}
 	}
 
 	public static void clear() {
-		ACTIVE.clear();
-		lastLevel = null;
+		synchronized (LOCK) {
+			ACTIVE.clear();
+			anyActive = false;
+			lastLevel = null;
+		}
 	}
 
 	public static void tick(ClientLevel level) {
 		if (!ON) {
 			return;
 		}
-		if (level != lastLevel) {
-			ACTIVE.clear();
-			lastLevel = level;
-			return;
+		SNAPSHOT.clear();
+		synchronized (LOCK) {
+			if (level != lastLevel) {
+				ACTIVE.clear();
+				anyActive = false;
+				lastLevel = level;
+				return;
+			}
+			if (ACTIVE.isEmpty()) {
+				anyActive = false;
+				return;
+			}
+			SNAPSHOT.addAll(ACTIVE.keySet());
 		}
-		if (ACTIVE.isEmpty()) {
-			return;
-		}
-		Iterator<Map.Entry<BlockEntity, Boolean>> it = ACTIVE.entrySet().iterator();
-		while (it.hasNext()) {
-			Map.Entry<BlockEntity, Boolean> entry = it.next();
-			BlockEntity be = entry.getKey();
+		for (int i = 0, n = SNAPSHOT.size(); i < n; i++) {
+			BlockEntity be = SNAPSHOT.get(i);
 			if (be.isRemoved() || be.getLevel() != level) {
-				it.remove();
+				removeIfStillSame(be, false);
 				continue;
 			}
 			if (be instanceof ChestBlockEntity chest) {
@@ -83,12 +101,23 @@ public final class ActiveChestLids {
 			} else if (be instanceof EnderChestBlockEntity ender) {
 				EnderChestBlockEntity.lidAnimateTick(level, be.getBlockPos(), be.getBlockState(), ender);
 			} else {
-				it.remove();
+				removeIfStillSame(be, false);
 				continue;
 			}
-			if (!entry.getValue().booleanValue() && be instanceof LidBlockEntity lid
+			if (be instanceof LidBlockEntity lid
 					&& lid.getOpenNess(0.0f) == 0.0f && lid.getOpenNess(1.0f) == 0.0f) {
-				it.remove();
+				removeIfStillSame(be, true);
+			}
+		}
+		SNAPSHOT.clear();
+	}
+
+	private static void removeIfStillSame(BlockEntity be, boolean onlyWhenClosed) {
+		synchronized (LOCK) {
+			Boolean shouldBeOpen = ACTIVE.get(be);
+			if (shouldBeOpen != null && (!onlyWhenClosed || !shouldBeOpen.booleanValue())) {
+				ACTIVE.remove(be);
+				anyActive = !ACTIVE.isEmpty();
 			}
 		}
 	}
